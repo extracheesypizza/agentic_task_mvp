@@ -1,206 +1,87 @@
 # MedTranslate
 
-Translates medical jargon into plain Russian. You upload a photo of a lab result or prescription, and the app explains what everything means in normal language.
+MedTranslate объясняет по-русски термины из лабораторного бланка, рецепта или выписки. Пользователь загружает PNG или JPEG, видит извлечённые поля, пояснение и список найденных справочных статей. Обработка в стандартной конфигурации выполняется локально.
 
-Made as a group project for the MAS course, 2026/27. Google Presentation link: [click](https://docs.google.com/presentation/d/1fO4Bg-KvhK54_chnVvfkShuPnoOIKov-wPjIMQHEg1U/edit?usp=sharing)
+**Учебный прототип.** Для показа используйте вымышленные данные. При распознавании возможны ошибки в числах, единицах и знаках сравнения. Проверяйте результат по исходнику. Сервис не предназначен для постановки диагноза или выбора лечения.
 
-> This is not medical advice. Always talk to your doctor.
+[Запуск](#запуск) · [Эксперименты](#эксперименты) · [Команда](#команда) · [Презентация первого этапа](https://docs.google.com/presentation/d/1fO4Bg-KvhK54_chnVvfkShuPnoOIKov-wPjIMQHEg1U/edit?usp=sharing)
 
----
+## Запуск
 
-## What it does
-
-1. You upload a photo of a medical document (lab results, prescription, etc.)
-2. OCR reads the text from the image
-3. An LLM extracts the structured data (parameters, values, units)
-4. RAG pulls relevant definitions from our medical glossary
-5. A second LLM call writes a plain-language explanation in Russian
-6. A basic safety filter redacts some English phrases and appends a disclaimer; it does not guarantee that diagnoses or treatment advice are absent
-
-The result also includes a collapsible “Найденные справочные материалы” section when retrieval finds entries. `/api/analyze` returns these separately as `retrieved_materials`: a list of `{term, source, source_url}`, with unavailable metadata represented by `null`. These are retrieved glossary entries, not citations proving each statement in the generated explanation. Older indexes may lack source labels or URLs; the UI marks the source as unspecified and only shows links when available. Older API responses without this field remain supported by the UI. This does not backfill the corpus or rebuild the index.
-
----
-
-## Why LLM
-
-Medical documents are messy. Different clinics use different formats, abbreviations, layouts. You can't write a regex parser for all of that. The LLM handles the variability of real-world medical text, and RAG supplies glossary context for the explanation. Reference ranges should come from the uploaded document; RAG does not guarantee factual correctness.
-
-We tried OpenRouter free models first but kept getting 403 errors. So we moved to a local model via Ollama, avoiding dependence on an external inference API.
-
----
-
-## The model
-
-The current configuration uses **MedGemma 4B** (`medgemma:4b`) running locally through **Ollama**.
-
-It does two things:
-
-- **Extraction**: takes OCR text and outputs structured JSON (parameter, value, unit, reference range, status)
-- **Explanation**: takes the JSON + RAG context and writes a simple explanation in Russian
-
-We chose a local model because:
-
-- Earlier experiments with free cloud APIs returned 403 errors
-- No external inference API key or per-request API charge is needed for local Ollama
-- The model and configuration can be shared across the team; generated answers can still vary
-
-Embeddings for RAG use `sentence-transformers/all-MiniLM-L6-v2` (runs locally too).
-
----
-
-## How to run
-
-### With Docker
-
-Requirements: Docker with Compose, and enough memory and disk for the Ollama model and the Python/embedding image. The standard setup runs Ollama in a container and downloads `medgemma:4b` automatically on its first startup (several GB; allow time for the download and initial index build).
+Нужны Docker с Compose v2 и доступ в интернет для первой сборки и скачивания весов. Основная модель [MedGemma 4B](https://ollama.com/library/medgemma:4b) занимает около 3,3 ГБ на диске дополнительно к образам контейнеров. Внешний ключ API не нужен.
 
 ```sh
 git clone https://github.com/extracheesypizza/agentic_task_mvp.git
 cd agentic_task_mvp
-# Keep an existing .env; review its values against the example.
-cp -n .env.example .env
 docker compose up --build
 ```
 
-Compose starts Ollama, waits for it to become healthy, pulls `medgemma:4b`, then starts the API and Streamlit UI. The first build downloads the embedding model too. Open:
+Стандартные параметры работают без `.env`. Для своей конфигурации до запуска скопируйте [.env.example](.env.example) в `.env` командой `cp -n .env.example .env` или, в PowerShell, `if (!(Test-Path .env)) { Copy-Item .env.example .env }`. После обновления старой копии проверьте настройки по шаблону. В Git должны попадать только шаблоны.
 
-- UI: <http://localhost:8501>
-- API documentation: <http://localhost:8000/docs>
-- API health: <http://localhost:8000/health>
-- Dependency readiness: <http://localhost:8000/health/ready> (inspect the JSON status; `degraded` still has HTTP 200)
-
-Stop with `Ctrl+C`; use `docker compose down` to stop and remove the containers. The named `ollama_models` volume retains the model between runs. `docker compose down -v` also removes that model volume.
-
-### GPU (optional, faster)
-
-The optional `docker-compose.gpu.yml` adds an NVIDIA GPU reservation for Linux hosts with Docker's NVIDIA support configured:
+1. Compose запускает Ollama. Контейнер `ollama-init` проверяет наличие каждой выбранной модели, скачивает недостающие и завершается с кодом 0.
+2. Бэкенд загружает справочник и начинает прогрев модели. [Проверка готовности](http://127.0.0.1:8000/health/ready) возвращает HTTP 200, когда доступны обе модели, языки OCR и справочник. HTTP 503 означает, что одна из проверок не пройдена. Первый ответ может занять больше времени.
+3. Откройте **[интерфейс MedTranslate](http://127.0.0.1:8501)**. Для примера создайте тестовый бланк двумя командами ниже, загрузите `demo.png` и нажмите «Анализировать». Сверьте HGB и TSH с исходным изображением. При повторном запуске используйте уже созданный файл. Кнопка «Очистить файл и результат» сбрасывает выбор и данные в интерфейсе.
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+docker compose exec -T backend python -m scripts.make_demo /tmp/demo.png
+docker compose cp backend:/tmp/demo.png ./demo.png
 ```
 
-On macOS, the standard Docker setup runs the Ollama container without that NVIDIA reservation. For native Ollama execution, see the development setup below; this can avoid running Ollama inside a container, though Docker remains an option for the API and UI.
+[Документация API](http://127.0.0.1:8000/docs) содержит форму `POST /api/analyze`. В ответе три поля — `structured`, `explanation` и `retrieved_materials`. Пробу процесса `GET /health` можно использовать отдельно от проверки зависимостей.
 
-### Without Docker (for development)
+Проверить состояние можно командами `docker compose ps -a` и `docker compose logs --tail=50 ollama-init backend`. Остановка через `docker compose down` сохраняет веса и кэш в томах. На Linux с настроенной поддержкой NVIDIA запустите `docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build`.
 
-Use Python 3.11. Tesseract and its English/Russian language data are native system dependencies. On macOS with Homebrew:
+### Доступ для демонстрации
 
-```sh
-brew install tesseract tesseract-lang
-```
+Адреса выше работают на машине, где запущен Compose. Публичный стенд в репозитории не указан. Для удалённого показа на выделенном хосте запустите тот же Compose и направьте HTTPS-прокси с авторизацией, ограничением частоты и поддержкой WebSocket на `127.0.0.1:8501`. Оставьте FastAPI и Ollama вне внешней сети. Отключите запись тел запросов и ответов в журналы прокси. До показа проверьте загрузку тестового бланка с другого устройства. Встроенной авторизации у приложения нет.
 
-On Debian/Ubuntu, install `tesseract-ocr`, `tesseract-ocr-eng`, and `tesseract-ocr-rus`. PDF conversion through Poppler is not used by the current upload endpoint.
+## Как устроен анализ
 
-Create an environment, install the backend's full requirements, configure the app, and pull the configured model into a separately installed/running Ollama instance:
+| Этап | Ответственность и ограничения |
+|---|---|
+| [Загрузка и OCR](backend/routers/upload.py) | FastAPI ограничивает запрос ещё при чтении формы. Pillow проверяет фактический формат и размеры. Tesseract распознаёт русский и английский текст. Лимит по умолчанию 10 МиБ, до 16 Мп и 8192 пикселей по стороне. PDF, серии снимков и интерпретация рентгена не поддерживаются. |
+| [Извлечение](backend/services/extractor.py) | **Ollama, medgemma:4b** переносит поля из строк разной формы в JSON. Pydantic проверяет типы и убирает лишние поля. На повторную попытку отводится один запрос. Для пометок «выше», «ниже» и «в норме» нужна отметка в той же строке. |
+| [Поиск](backend/rag/retriever.py) | Для каждого названия ищем статью в 103 записях. Учитываем сокращения и варианты написания. Если подходящей статьи нет, не подставляем произвольную. У статей есть метка источника, но в исходном снимке отсутствуют URL. |
+| [Объяснение](backend/services/explainer.py) | Второй вызов **Ollama, medgemma:4b** получает проверенную структуру и отрывки справочника. Инструкции отделены от данных. [Фильтр](backend/services/safety.py) скрывает ответ при некоторых признаках назначения лечения. Он не гарантирует безопасность или достоверность текста. |
 
-```sh
-python3.11 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r backend/requirements.txt
-cp -n .env.example .env
-```
+Разделение двух вызовов позволяет проверить структуру до генерации, использовать названия как запросы к справочнику и оценивать извлечение и поиск раздельно. Порядок шагов определяет код. Для обработки одного бланка модели не нужны произвольные инструменты или доступ в интернет. Найденные материалы показывают контекст модели, а не доказательство каждого её утверждения.
 
-If Ollama is not installed, one macOS option is `brew install ollama`. Start the server in another terminal with `ollama serve` (unless the Ollama app/service is already running). Once it is reachable, download the model:
+**Приватность.** Бэкенд не ведёт историю документов и не возвращает сырой OCR-текст. Во время обработки файл может временно находиться на диске или в памяти, а результат сохраняется в сессии интерфейса. В контейнерах временные файлы находятся в `tmpfs`. Схема отбрасывает посторонние поля, но модель может воспроизвести личные сведения внутри разрешённых строк. Не загружайте реальные персональные данные.
 
-```sh
-ollama pull medgemma:4b
-```
+## Эксперименты
 
-Run the backend and frontend in separate terminals from the repository root (with the virtual environment activated in each):
+| Проверка | Результат | Ограничение |
+|---|---|---|
+| [Поиск статьи](docs/experiments.md) | Среди 52 запросов с известным ответом точное совпадение заголовка дало 14 попаданий, векторный поиск — 28, словарь с нормализацией — 38. На 16 запросах без однозначной цели словарь не выдал ни одной статьи. | Синтетические названия. Сравнение векторов использует отдельную многоязычную модель без порога отказа. |
+| [Извлечение полей](docs/extraction.md) | На 7 отладочных текстах примеры JSON улучшили число точных документов с 0 до 5, проверка полей — до 7. На 5 новых текстах точно совпали только 2. В одном случае потерян знак `<`. | Запуск с локальной `llama3.2:3b` на готовом тексте. Для MedGemma, качества OCR и медицинской точности эти результаты неприменимы. |
 
-```sh
-uvicorn backend.main:app --reload --port 8000
-```
+По итогам сравнения для коротких полей используем `RAG_MODE=lexical`. Словарь пропускает часть перефразировок, зато работает без отдельной загрузки эмбеддингов. Для экспериментов с ChromaDB задайте `RAG_MODE=chroma` и повторите сборку. Первый запуск скачает `EMBEDDING_MODEL`. Для другой модели эмбеддингов потребуется отдельный индекс.
 
-```sh
-streamlit run frontend/app.py --server.port 8501
-```
+## Разработка и тесты
 
-For this native setup, the example `OLLAMA_BASE_URL` points to `http://localhost:11434/v1`. The frontend defaults to the local API at `http://localhost:8000`. If using a custom API URL locally, export `BACKEND_URL` in the frontend terminal; the frontend reads process environment variables.
-
-### Tests without Ollama
-
-The test environment is intentionally separate from the full application requirements, so tests do not install ChromaDB, Sentence Transformers, or PyTorch. From the repository root:
+В активированном окружении Python 3.11 выполните команды из корня проекта.
 
 ```sh
-python3.11 -m venv .venv
-source .venv/bin/activate
 python -m pip install -r requirements-test.txt
-python -m pytest tests
+python -m pytest -q tests
+python -m scripts.check_glossary
+python -m scripts.evaluate_retrieval --details
+python -m scripts.make_demo demo.png
 ```
 
-These tests use substitutes for external services and check application behavior; they do not measure OCR or model answer quality. They do not require Ollama. A real upload-to-answer run requires Ollama with the configured model available, in addition to the native OCR dependency or the Docker environment.
+Тесты подменяют внешние сервисы. Отдельно в [CI](.github/workflows/checks.yml) собирается образ и проверяется распознавание синтетического PNG через Tesseract. Порядок запусков с реальной LLM и векторами указан в отчётах выше.
 
-### Read-only corpus check
+Для нативного запуска установите `backend/requirements.txt` (для Chroma — `backend/requirements-chroma.txt`), Tesseract с языками `rus` и `eng` и Ollama. Запустите Ollama и выполните `ollama pull medgemma:4b`. В двух терминалах запустите `uvicorn backend.main:app --port 8000` и `streamlit run frontend/app.py --server.address 127.0.0.1`. Проверка связи с моделью — `python -m backend.test`.
 
-Run `python -m scripts.check_glossary` from the repository root, or pass a JSON file as the final argument. The command uses the glossary builder's record validation rules and reports sources, duplicate terms, empty/unusable definitions, and HTTP(S) source URL coverage. It does not modify files, make network requests, load models, or require extra dependencies. Missing source labels or URLs produce warnings; malformed or empty input, invalid records, and duplicate terms return exit code `1`. Otherwise it returns `0`. This checks structure and provenance metadata, not medical accuracy or whether a URL is reachable.
+Переменные `MODEL_EXTRACTION` и `MODEL_EXPLANATION` позволяют менять модели по отдельности. Для нативного интерфейса переопределяйте `BACKEND_URL` и `MAX_UPLOAD_SIZE_MB` в окружении процесса. Compose задаёт внутренние адреса самостоятельно. Дополнительный генератор справочника `scripts/generate_glossary_llm.py` использует отдельный [.env.glossary.example](.env.glossary.example) и отправляет термины в OpenRouter только при ручном запуске. Для анализа и тестов он не требуется.
 
-### Manual model connection check
+## Команда
 
-With Ollama running and the configured model available, run `python -m backend.test` from the repository root. This explicitly calls the model selected by `MODEL_EXPLANATION` and prints its response. Exit code is `0` for a non-empty response and `1` for a model-service error or empty response. This checks model communication only, not OCR, retrieval, or answer quality. Importing the module and running the offline tests do not make model requests.
+НИУ ВШЭ, Multi-Agent Systems, команда № 13, 2026/27.
 
-### Optional glossary generation
-
-Glossary generation is a manual preparation step using free LLMs via OpenRouter. It is not needed for offline tests. Copy `.env.glossary.example` to `.env.glossary.local` with `cp -n .env.glossary.example .env.glossary.local`, then set `OPENROUTER_API_KEY`. The separate `GLOSSARY_MODEL` overrides the original free primary model; the original free fallback list is preserved. Availability of these historical model IDs has not been verified. The script writes `data/raw/llm_generated/llm_glossary.json`. Run `python scripts/generate_glossary_llm.py` only when you intend to make external requests. Generation does not merge or reindex the glossary. See [the RAG roadmap](docs/rag-roadmap.md) for the current limits and proposed next steps.
-
----
-
-## Project structure
-
-```text
-    ├── backend/
-    │   ├── main.py              # FastAPI app
-    │   ├── config.py            # settings from .env
-    │   ├── schemas.py           # extraction output validation
-    │   ├── routers/             # API endpoints
-    │   ├── services/            # OCR, extraction, explanation, safety
-    │   └── rag/                 # glossary, index building, retrieval
-    ├── frontend/
-    │   ├── app.py               # Streamlit UI
-    │   └── components/          # UI components
-    ├── scripts/                 # scraping and data pipeline scripts
-    ├── data/                    # project data
-    ├── tests/                   # regression tests with service substitutes
-    ├── requirements-test.txt
-    ├── Dockerfile
-    ├── docker-compose.yml
-    └── .env.example
-```
-
----
-
-## Team
-
-| Name                    | GitHub               |
-| ----------------------- | -------------------- |
-| *Ryazanov Stanislaw*  | @flowwwie            |
-| *Gusev Maksim*        | @maxigacy            |
-| *Privezentsev Daniil* | @Daniil_Privezentsev |
-| *Bozhik Maksim*       | @bozzhik             |
-
----
-
-## Known issues
-
-- OCR doesn't work super well with handwritten documents
-- Only Russian for now
-- The current upload API accepts PNG/JPG documents; PDF uploads and interpretation of X-ray/CT images are not implemented
-- The glossary and safety filter are limited; the app is an educational prototype
-
----
-
-## Environment variables
-
-See `.env.example` for all settings. The main ones:
-
-- `OLLAMA_BASE_URL` — where Ollama is running (default `http://localhost:11434/v1`)
-- `MODEL_EXTRACTION` / `MODEL_EXPLANATION` — which model to use (default `medgemma:4b`)
-- `TESSERACT_LANG` — OCR languages (default `eng+rus`)
-- `EMBEDDING_MODEL` — embedding model for RAG
-
-Docker Compose overrides `OLLAMA_BASE_URL` for the internal Ollama service and `BACKEND_URL` for the frontend. The default init service pulls `medgemma:4b`; custom model names must be pulled separately.
-
-The client uses Ollama's OpenAI-compatible API with Ollama-specific options. Changing the URL alone does not guarantee support for another provider. `OLLAMA_API_KEY=ollama` is a local placeholder, not an external provider credential.
-
-The repository already tracks `.env`; adding it to `.gitignore` does not untrack that existing file. Keep real credentials out of it. This change does not remove any file from the Git index or history.
+| Участник | GitHub |
+|---|---|
+| Станислав Рязанов | [@extracheesypizza](https://github.com/extracheesypizza) |
+| Максим Гусев | [@mmgusev](https://github.com/mmgusev) |
+| Даниил Привезенцев | [@daniil-novel](https://github.com/daniil-novel) |
+| Максим Божик | [@bozzhik](https://github.com/bozzhik) |
