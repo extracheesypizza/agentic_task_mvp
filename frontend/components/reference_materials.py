@@ -4,19 +4,26 @@ from urllib.parse import urlsplit
 
 import streamlit as st
 
+SOURCE_LABELS = {
+    "wikipedia_ru": "Википедия на русском языке",
+    "wikidata": "Викиданные",
+    "llm_generated": "Описание сгенерировано моделью",
+}
+
 
 def _safe_http_url(value):
-    if not isinstance(value, str):
+    """Only enable links to the two sources used by the glossary builders."""
+    if not isinstance(value, str) or any(c.isspace() or c == "\\" for c in value):
         return None
     try:
         parsed = urlsplit(value)
-        if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
-            return None
-        # Accessing port also validates malformed port numbers.
-        parsed.port
     except ValueError:
         return None
-    return value
+    sources = {"ru.wikipedia.org": "/wiki/", "www.wikidata.org": "/entity/"}
+    prefix = sources.get(parsed.netloc)
+    if parsed.scheme not in {"http", "https"} or not prefix or not parsed.path.startswith(prefix):
+        return None
+    return f"https://{parsed.netloc}{parsed.path}"
 
 
 def render_reference_materials(materials):
@@ -26,7 +33,7 @@ def render_reference_materials(materials):
 
     with st.expander("📚 Найденные справочные материалы", expanded=False):
         st.caption(
-            "Результаты поиска для справки; они не являются цитатами, "
+            "Результаты поиска для справки. Они не являются цитатами, "
             "подтверждающими каждое утверждение модели."
         )
         for material in materials:
@@ -34,7 +41,7 @@ def render_reference_materials(materials):
                 continue
             st.text(material["term"])
             source = material.get("source")
-            st.text(source if isinstance(source, str) and source else "Источник не указан")
+            st.text(SOURCE_LABELS.get(source, source or "Источник не указан"))
             url = _safe_http_url(material.get("source_url"))
             if url:
                 st.link_button("Открыть источник", url)
