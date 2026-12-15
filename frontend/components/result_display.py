@@ -4,8 +4,6 @@ import streamlit as st
 
 
 def render_explanation(text: str):
-    """Display the explanation in a nice card."""
+    """Treat model output as untrusted text, including Markdown image links."""
     st.subheader("📝 Объяснение простыми словами")
-
-    # Render markdown (the LLM output uses ✅ ⚠️ 🔴 markers)
-    st.markdown(text)
+    st.text(text)
