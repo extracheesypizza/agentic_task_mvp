@@ -5,3 +5,4 @@
 !backend/rag/glossary.json
 !frontend/**/*.py
 !frontend/styles/*.css
+!scripts/make_demo.py
