@@ -1,0 +1,7 @@
+# Send only application code, dependency manifests and the bundled corpus.
+**
+!backend/**/*.py
+!backend/requirements*.txt
+!backend/rag/glossary.json
+!frontend/**/*.py
+!frontend/styles/*.css
