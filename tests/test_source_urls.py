@@ -120,7 +120,8 @@ def test_generated_draft_does_not_gain_wikipedia_url_from_duplicate(monkeypatch,
 
 
 @pytest.mark.parametrize("source_url", ["https://ru.wikipedia.org/wiki/Hb", None, [], "javascript:alert(1)"])
-def test_index_preserves_optional_url_without_changing_documents(monkeypatch, tmp_path, source_url):
+@pytest.mark.parametrize("source", ["wikipedia_ru", None])
+def test_index_preserves_optional_url_without_changing_documents(monkeypatch, tmp_path, source_url, source):
     # Only the existing Chroma storage boundary is replaced; the index builder is real.
     chroma = types.ModuleType("chromadb")
     config = types.ModuleType("chromadb.config")
@@ -140,6 +141,8 @@ def test_index_preserves_optional_url_without_changing_documents(monkeypatch, tm
     record = {"term": "Hb", "plain": TEXT}
     if source_url is not None:
         record["source_url"] = source_url
+    if source:
+        record["source"] = source
     path.write_text(json.dumps([record]))
     monkeypatch.setattr(index, "GLOSSARY_PATH", path)
     assert index.build_index() == 1
@@ -147,6 +150,8 @@ def test_index_preserves_optional_url_without_changing_documents(monkeypatch, tm
     assert written["ids"] == ["Hb"]
     assert written["documents"] == [TEXT]
     metadata = {"term": "Hb", "category": "", "unit": "", "reference_range": ""}
+    if source:
+        metadata["source"] = source
     if isinstance(source_url, str) and source_url.startswith("https://"):
         metadata["source_url"] = source_url
     assert written["metadatas"] == [metadata]
