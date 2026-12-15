@@ -1,75 +1,22 @@
-# """
-# LLM client — talks to local Ollama via its OpenAI-compatible API.
-# No external providers, no rate limits, no content filters.
-# """
-
-# from openai import OpenAI
-
-# from backend.config import settings
-
-
-# def get_client() -> OpenAI:
-#     return OpenAI(
-#         base_url=settings.ollama_base_url,
-#         api_key=settings.ollama_api_key,
-#     )
-
-
-# def chat(
-#     system_prompt: str,
-#     user_prompt: str,
-#     model: str,
-#     temperature: float = 0,
-#     max_tokens: int = 2048,
-#     json_mode: bool = False,
-# ) -> str:
-#     client = get_client()
-
-#     kwargs = {}
-#     if json_mode:
-#         kwargs["response_format"] = {"type": "json_object"}
-
-#     response = client.chat.completions.create(
-#         model=model,
-#         messages=[
-#             {"role": "system", "content": system_prompt},
-#             {"role": "user", "content": user_prompt},
-#         ],
-#         temperature=temperature,
-#         max_tokens=max_tokens,
-#         **kwargs,
-#     )
-#     return response.choices[0].message.content
-
-"""
-LLM client — talks to local Ollama via its OpenAI-compatible API.
-
-The model is preloaded at application startup (see warmup()) and pinned in
-memory with keep_alive=-1, so no user request pays the cold-start cost.
-"""
+"""OpenAI-compatible client for local Ollama. Do not follow redirects with document data."""
 
 import logging
-import threading
-import time
 
-from openai import OpenAI
+import httpx
+from openai import OpenAI, OpenAIError
 
 from backend.config import settings
 
 logger = logging.getLogger(__name__)
 
-# keep_alive=-1 tells Ollama not to unload the model after idle timeout.
-# Without this the default 5-minute expiry unloads it mid-demo.
-EXTRA_BODY = {"keep_alive": -1}
 
-_warm_state: dict[str, bool] = {}
-_lock = threading.Lock()
-
-
-def get_client() -> OpenAI:
+def get_client(timeout: float = 90) -> OpenAI:
     return OpenAI(
         base_url=settings.ollama_base_url,
         api_key=settings.ollama_api_key,
+        http_client=httpx.Client(follow_redirects=False, trust_env=False),
+        timeout=httpx.Timeout(timeout, connect=5),
+        max_retries=0,
     )
 
 
@@ -81,77 +28,41 @@ def chat(
     max_tokens: int = 2048,
     json_mode: bool = False,
 ) -> str:
-    client = get_client()
-
-    kwargs = {}
-    if json_mode:
-        kwargs["response_format"] = {"type": "json_object"}
-
-    response = client.chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=temperature,
-        max_tokens=max_tokens,
-        extra_body=EXTRA_BODY,
-        **kwargs,
-    )
-    return response.choices[0].message.content
+    options = {"response_format": {"type": "json_object"}} if json_mode else {}
+    with get_client() as client:
+        response = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=temperature,
+            max_tokens=max_tokens,
+            **options,
+        )
+    if not response.choices or not response.choices[0].message:
+        raise ValueError("Missing completion")
+    return response.choices[0].message.content or ""
 
 
-# ── Warmup ────────────────────────────────────────────────────────────
-def _warm_one(model: str, attempts: int = 12, delay: float = 5.0) -> bool:
-    """
-    Load one model into memory with a trivial request.
-
-    Retries because warmup runs during startup, when the Ollama container
-    may still be initialising.
-    """
-    client = get_client()
-
-    for attempt in range(attempts):
-        try:
-            client.chat.completions.create(
-                model=model,
-                messages=[{"role": "user", "content": "ping"}],
-                max_tokens=1,
-                temperature=0,
-                extra_body=EXTRA_BODY,
-            )
-            logger.info("✓ Model '%s' loaded and pinned in memory.", model)
-            return True
-        except Exception as e:
-            if attempt == attempts - 1:
-                logger.warning("✗ Warmup failed for '%s': %s", model, e)
-                return False
-            logger.info("Ollama not ready for '%s', retrying in %.0fs...", model, delay)
-            time.sleep(delay)
-
-    return False
+def configured_models() -> list[str]:
+    return list(dict.fromkeys([settings.model_extraction, settings.model_explanation]))
 
 
 def warmup_all() -> None:
-    """Warm every model the app uses. Runs in a background thread."""
-    models = list(dict.fromkeys([
-        settings.model_extraction,
-        settings.model_explanation,
-    ]))
-
-    for model in models:
-        ok = _warm_one(model)
-        with _lock:
-            _warm_state[model] = ok
+    """Best effort. Readiness is checked separately so a restart can recover."""
+    for model in configured_models():
+        try:
+            chat("Ответь одним словом.", "Готов?", model=model, max_tokens=1)
+        except (OpenAIError, ValueError) as exc:
+            logger.warning("Ollama warmup failed (%s)", type(exc).__name__)
 
 
-def warmup_status() -> dict:
-    """Reported by /health/ready."""
-    with _lock:
-        snapshot = dict(_warm_state)
-
-    expected = {settings.model_extraction, settings.model_explanation}
-    return {
-        "models": snapshot,
-        "all_warm": bool(snapshot) and all(snapshot.get(m) for m in expected),
-    }
+def models_available() -> bool:
+    """Probe the current model inventory without starting a generation."""
+    try:
+        with get_client(timeout=3) as client:
+            installed = {item.id for item in client.models.list().data}
+        return all(name in installed or f"{name}:latest" in installed for name in configured_models())
+    except (OpenAIError, ValueError, TypeError, AttributeError):
+        return False
