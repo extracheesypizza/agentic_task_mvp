@@ -20,14 +20,6 @@ STATUS_ICONS = {
     "unreadable": "❓",
 }
 
-STATUS_LABELS = {
-    "normal": "В норме",
-    "below_normal": "Ниже нормы",
-    "above_normal": "Выше нормы",
-    "critical": "Критично",
-    "unreadable": "Не распознано",
-}
-
 DOC_TYPE_LABELS = {
     "lab_result": "Результаты анализов",
     "prescription": "Рецепт",
@@ -46,7 +38,6 @@ def render_structured(data: dict, show_raw_toggle: bool = True) -> None:
     _render_header(data)
     _render_findings(data.get("findings") or [])
     _render_medications(data.get("medications") or [])
-    _render_notes(data.get("raw_notes"))
 
     if show_raw_toggle:
         _render_raw_json(data)
@@ -54,13 +45,8 @@ def render_structured(data: dict, show_raw_toggle: bool = True) -> None:
 
 def _render_header(data: dict) -> None:
     doc_type = data.get("document_type") or "other"
-    label = DOC_TYPE_LABELS.get(doc_type, doc_type)
+    label = DOC_TYPE_LABELS.get(doc_type, DOC_TYPE_LABELS["other"])
     st.caption(f"📄 Тип документа: **{label}**")
-
-    patient = data.get("patient_info") or {}
-    if patient.get("name") or patient.get("date"):
-        parts = [p for p in (patient.get("name"), patient.get("date")) if p]
-        st.caption(" · ".join(str(p) for p in parts))
 
 
 def _render_findings(findings: list[dict]) -> None:
@@ -79,9 +65,9 @@ def _render_findings(findings: list[dict]) -> None:
 
         value_str = f"{value} {unit}".strip() if value not in (None, "") else "—"
 
-        st.markdown(f"{icon} **{name}** — `{value_str}`")
+        st.text(f"{icon} {name} — {value_str}")
         if ref:
-            st.caption(f"Референсные значения: {ref}")
+            st.text(f"Референсные значения: {ref}")
 
 
 def _render_medications(medications: list[dict]) -> None:
@@ -94,13 +80,7 @@ def _render_medications(medications: list[dict]) -> None:
         dosage = m.get("dosage") or ""
         frequency = m.get("frequency") or ""
         detail = " · ".join(x for x in (dosage, frequency) if x)
-        st.markdown(f"💊 **{name}**" + (f" — {detail}" if detail else ""))
-
-
-def _render_notes(raw_notes: str | None) -> None:
-    if raw_notes and raw_notes.strip():
-        st.subheader("Заметки врача")
-        st.write(raw_notes.strip())
+        st.text(f"💊 {name}" + (f" — {detail}" if detail else ""))
 
 
 def _render_raw_json(data: dict) -> None:
@@ -113,7 +93,7 @@ def _render_raw_json(data: dict) -> None:
     """
     toggle_key = f"show_raw_json_{id(data)}"
 
-    if st.toggle("🔧 Показать исходный JSON", value=False, key=toggle_key):
+    if st.toggle("🔧 Показать данные в JSON", value=False, key=toggle_key):
         st.json(data, expanded=False)
         st.download_button(
             "⬇️ Скачать JSON",
