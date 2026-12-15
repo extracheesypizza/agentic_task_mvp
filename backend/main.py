@@ -1,47 +1,6 @@
-# # backend/main.py
-# from contextlib import asynccontextmanager
-
-# from fastapi import FastAPI
-# from fastapi.middleware.cors import CORSMiddleware
-
-# from backend.config import settings
-# from backend.routers import health, upload
-
-
-# @asynccontextmanager
-# async def lifespan(app: FastAPI):
-#     """Pre-load the embedding model and RAG index before serving requests."""
-#     import logging
-#     logging.basicConfig(level=logging.INFO)
-
-#     from backend.rag.retriever import index_status
-
-#     # Triggers lazy load + auto-build if the collection is missing
-#     app.state.rag = index_status()
-#     yield
-
-
-# app = FastAPI(
-#     title="MedTranslate",
-#     description="Upload a photo of a lab result and get a plain-language explanation.",
-#     version="0.1.0",
-#     lifespan=lifespan,
-# )
-
-# app.add_middleware(
-#     CORSMiddleware,
-#     allow_origins=settings.cors_origins,
-#     allow_credentials=True,
-#     allow_methods=["*"],
-#     allow_headers=["*"],
-# )
-
-# app.include_router(health.router)
-# app.include_router(upload.router)
-
-from contextlib import asynccontextmanager
 import logging
 import threading
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -54,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Pre-load the RAG index and pin the LLM in memory before serving."""
+    """Pre-load the glossary and start model warmup in the background."""
     logging.basicConfig(level=logging.INFO)
 
     # RAG index (builds itself if the collection is missing)
@@ -81,9 +40,8 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 app.include_router(health.router)
