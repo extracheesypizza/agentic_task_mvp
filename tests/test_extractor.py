@@ -40,8 +40,9 @@ def test_valid_extraction_preserves_document_values(monkeypatch, wrapper):
     {"document_type": "lab_result", "findings": [{"parameter": "Hb", "status": "diagnosed"}]},
     {"document_type": "prescription", "medications": "wrong"},
     {"document_type": "lab_result", "findings": [], "medications": []},
-    {**VALID, "patient_info": "Alice"},
-    {**VALID, "raw_notes": ["note"]},
+    {**VALID, "findings": [{"parameter": "  "}]},
+    {**VALID, "findings": [{"parameter": "Hb", "value": float("inf")}]},
+    {**VALID, "medications": [{}]},
 ])
 def test_invalid_shapes_retry_then_raise_value_error(monkeypatch, payload):
     chat = reply(monkeypatch, json.dumps(payload))
@@ -96,12 +97,12 @@ def test_numeric_and_missing_values_are_not_rewritten(monkeypatch, value):
     assert type(result["findings"][0]["value"]) is type(value)
 
 
-def test_additional_document_metadata_is_preserved(monkeypatch):
+def test_personal_metadata_is_discarded(monkeypatch):
     payload = {**VALID, "patient_info": {"date": "2026-10-16"}, "raw_notes": "as printed"}
     reply(monkeypatch, json.dumps(payload))
     result = extractor.extract_structured("synthetic OCR")
-    assert result["patient_info"] == payload["patient_info"]
-    assert result["raw_notes"] == payload["raw_notes"]
+    assert "patient_info" not in result
+    assert "raw_notes" not in result
 
 
 @pytest.mark.parametrize("status", ["critical", "unreadable"])
@@ -110,3 +111,41 @@ def test_statuses_already_supported_by_original_frontend_are_preserved(monkeypat
     chat = reply(monkeypatch, json.dumps(payload))
     assert extractor.extract_structured("synthetic OCR")["findings"][0]["status"] == status
     chat.assert_called_once()
+
+
+@pytest.mark.parametrize(("line", "status", "expected"), [
+    ("Hb 123 г/л", "normal", "unknown"),
+    ("Hb 123 г/л не в норме", "normal", "unknown"),
+    ("Hb 123 г/л\nДругой 44 г/л выше нормы", "above_normal", "unknown"),
+    ("Hb 123,4 г/л ниже нормы", "below_normal", "unknown"),
+    ("Hb 123 г/л выше нормы", "below_normal", "unknown"),
+    ("Hb 123 г/л выше нормы", "unknown", "unknown"),
+    ("Hb 123 г/л выше нормы", "above_normal", "above_normal"),
+    ("Hb | 123 | г/л | ↓", "below_normal", "below_normal"),
+    ("Hb: 123 г/л в норме", "normal", "normal"),
+])
+def test_status_requires_agreeing_mark_on_same_row(monkeypatch, line, status, expected):
+    row = {"parameter": "Hb", "value": "123", "unit": "г/л", "status": status}
+    reply(monkeypatch, json.dumps({**VALID, "findings": [row]}))
+    result = extractor.extract_structured(line)
+    assert result["findings"][0]["status"] == expected
+
+
+def test_string_null_is_missing_and_not_a_medication(monkeypatch):
+    payload = {
+        **VALID,
+        "findings": [{"parameter": "Hb", "value": "123,0", "unit": "null", "reference_range": " NULL "}],
+        "medications": [{"name": "null"}],
+    }
+    reply(monkeypatch, json.dumps(payload))
+    result = extractor.extract_structured("Hb 123,0")
+    assert result["findings"][0]["unit"] is None
+    assert result["findings"][0]["reference_range"] is None
+    assert result["findings"][0]["value"] == "123,0"
+    assert result["medications"] == []
+
+
+def test_placeholder_alone_is_not_a_valid_prescription(monkeypatch):
+    reply(monkeypatch, json.dumps({"document_type": "prescription", "medications": [{"name": "null"}]}))
+    with pytest.raises(ValueError):
+        extractor.extract_structured("Пустой бланк", max_retries=1)
