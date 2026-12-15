@@ -3,7 +3,7 @@
 Build the ChromaDB vector index from glossary.json.
 
 Run manually:  python -m backend.rag.build_index
-Or let it happen automatically on first app start (see rag/retriever.py).
+Or let it happen automatically on first app start in Chroma mode.
 """
 
 import json
@@ -20,14 +20,18 @@ logger = logging.getLogger(__name__)
 
 COLLECTION_NAME = "medical_glossary"
 BATCH_SIZE = 100
-GLOSSARY_PATH = Path("backend/rag/glossary.json")
+GLOSSARY_PATH = Path(__file__).with_name("glossary.json")
 
 
 def _source_metadata(item: dict) -> dict:
+    metadata = {}
+    source = item.get("source")
+    if isinstance(source, str) and source.strip():
+        metadata["source"] = source
     url = item.get("source_url")
     if isinstance(url, str) and url.startswith(("http://", "https://")):
-        return {"source_url": url}
-    return {}
+        metadata["source_url"] = url
+    return metadata
 
 
 def build_index() -> int:
@@ -37,10 +41,7 @@ def build_index() -> int:
     """
     if not GLOSSARY_PATH.exists():
         raise FileNotFoundError(
-            f"{GLOSSARY_PATH} not found. Build it first:\n"
-            f"  python scripts/scrape_invitro.py\n"
-            f"  python scripts/scrape_wiki_ru.py\n"
-            f"  python scripts/build_glossary.py"
+            f"{GLOSSARY_PATH} not found. Run python -m scripts.build_glossary first."
         )
 
     with open(GLOSSARY_PATH, encoding="utf-8") as f:
