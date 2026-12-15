@@ -28,14 +28,6 @@ h1 {
     padding: 0.5rem 2rem;
 }
 
-/* Explanation card */
-.explanation-card {
-    background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
-    border-radius: 12px;
-    padding: 1.5rem;
-    margin: 1rem 0;
-}
-
 /* Disclaimer styling */
 div[data-testid="stAlert"] {
     border-radius: 8px;
