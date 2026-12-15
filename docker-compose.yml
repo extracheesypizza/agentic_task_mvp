@@ -1,72 +1,90 @@
+x-models: &models
+  MODEL_EXTRACTION: ${MODEL_EXTRACTION:-medgemma:4b}
+  MODEL_EXPLANATION: ${MODEL_EXPLANATION:-medgemma:4b}
+
+x-app: &app
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777
+
 services:
   ollama:
-    image: ollama/ollama:latest
-    container_name: medtranslate-ollama
+    image: &ollama-image ollama/ollama:0.40.22
     environment:
-      - OLLAMA_KEEP_ALIVE=-1        # never unload idle models
-      - OLLAMA_NUM_PARALLEL=2
-      - OLLAMA_FLASH_ATTENTION=1
+      OLLAMA_NO_CLOUD: "1"
     volumes:
       - ollama_models:/root/.ollama
     healthcheck:
-      test: ["CMD-SHELL", "ollama ps >/dev/null 2>&1 || exit 1"]
-      interval: 10s
+      test: ["CMD", "ollama", "ps"]
+      interval: 5s
       timeout: 5s
-      retries: 5
-      start_period: 15s
+      retries: 12
 
-  # ── One-shot: pulls the model into the shared volume, then exits ──
   ollama-init:
-    image: ollama/ollama:latest
-    container_name: medtranslate-ollama-init
-    entrypoint: ["ollama", "pull", "medgemma:4b"]
+    image: *ollama-image
     environment:
-      - OLLAMA_HOST=http://ollama:11434
-    volumes:
-      - ollama_models:/root/.ollama
+      <<: *models
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for model in "$$MODEL_EXTRACTION" "$$MODEL_EXPLANATION"; do
+          ollama show -- "$$model" >/dev/null 2>&1 || ollama pull -- "$$model"
+          if [ "$$MODEL_EXTRACTION" = "$$MODEL_EXPLANATION" ]; then break; fi
+        done
     depends_on:
       ollama:
         condition: service_healthy
-    restart: "no"
 
   backend:
-    build: .
-    container_name: medtranslate-backend
+    <<: *app
+    build:
+      context: .
+      args:
+        RAG_MODE: ${RAG_MODE:-lexical}
     ports:
-      - "8000:8000"
-    env_file: .env
+      - "127.0.0.1:8000:8000"
     environment:
-      - OLLAMA_BASE_URL=http://ollama:11434/v1
-      - ANONYMIZED_TELEMETRY=False
+      <<: *models
+      OLLAMA_BASE_URL: http://ollama:11434/v1
+      TESSERACT_LANG: ${TESSERACT_LANG:-eng+rus}
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-10}
+      CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:8501","http://127.0.0.1:8501"]}'
+      RAG_MODE: ${RAG_MODE:-lexical}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-all-MiniLM-L6-v2}
+      CHROMA_PERSIST_DIR: /app/data/chroma
+      HF_HOME: /app/data/huggingface
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      ANONYMIZED_TELEMETRY: "False"
     volumes:
-      # Bind mount, not a named volume: reuses the index you built on the host
-      - ./data/chroma:/app/data/chroma
-    command: uvicorn backend.main:app --host 0.0.0.0 --port 8000
+      - rag_data:/app/data
     depends_on:
-      ollama:
-        condition: service_healthy
       ollama-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
-      interval: 15s
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=8)"]
+      interval: 10s
       timeout: 10s
-      retries: 5
-      start_period: 120s   # first run builds the index
-  
+      retries: 12
+      start_period: 120s
+
   frontend:
+    <<: *app
     build: .
-    container_name: medtranslate-frontend
     ports:
-      - "8501:8501"
-    env_file: .env
+      - "127.0.0.1:8501:8501"
     environment:
-      - BACKEND_URL=http://backend:8000
+      BACKEND_URL: http://backend:8000
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-10}
+      STREAMLIT_SERVER_MAX_UPLOAD_SIZE: ${MAX_UPLOAD_SIZE_MB:-10}
+      STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
+      STREAMLIT_CLIENT_SHOW_ERROR_DETAILS: none
+    command: ["streamlit", "run", "frontend/app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
     depends_on:
       backend:
         condition: service_healthy
-    command: streamlit run frontend/app.py --server.port 8501 --server.address 0.0.0.0
-  
 
 volumes:
   ollama_models:
+  rag_data:
