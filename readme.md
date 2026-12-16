@@ -23,8 +23,8 @@ docker compose up --build
 3. Откройте **[интерфейс MedTranslate](http://127.0.0.1:8501)**. Для примера создайте тестовый бланк двумя командами ниже, загрузите `demo.png` и нажмите «Анализировать». Сверьте HGB и TSH с исходным изображением. При повторном запуске используйте уже созданный файл. Кнопка «Очистить файл и результат» сбрасывает выбор и данные в интерфейсе.
 
 ```sh
-docker compose exec -T backend python -m scripts.make_demo /tmp/demo.png
-docker compose cp backend:/tmp/demo.png ./demo.png
+docker compose exec -T backend python -m scripts.make_demo /home/app/demo.png
+docker compose cp backend:/home/app/demo.png ./demo.png
 ```
 
 [Документация API](http://127.0.0.1:8000/docs) содержит форму `POST /api/analyze`. В ответе три поля — `structured`, `explanation` и `retrieved_materials`. Пробу процесса `GET /health` можно использовать отдельно от проверки зависимостей.
@@ -40,7 +40,7 @@ docker compose cp backend:/tmp/demo.png ./demo.png
 | Этап | Ответственность и ограничения |
 |---|---|
 | [Загрузка и OCR](backend/routers/upload.py) | FastAPI ограничивает запрос ещё при чтении формы. Pillow проверяет фактический формат и размеры. Tesseract распознаёт русский и английский текст. Лимит по умолчанию 10 МиБ, до 16 Мп и 8192 пикселей по стороне. PDF, серии снимков и интерпретация рентгена не поддерживаются. |
-| [Извлечение](backend/services/extractor.py) | **Ollama, medgemma:4b** переносит поля из строк разной формы в JSON. Pydantic проверяет типы и убирает лишние поля. На повторную попытку отводится один запрос. Для пометок «выше», «ниже» и «в норме» нужна отметка в той же строке. |
+| [Извлечение](backend/services/extractor.py) | **Ollama, medgemma:4b** переносит поля из строк разной формы в JSON. Pydantic проверяет типы и убирает лишние поля. На повторную попытку отводится один запрос. Для статусов «выше», «ниже», «в норме» и «критично» нужна явная пометка в той же строке. |
 | [Поиск](backend/rag/retriever.py) | Для каждого названия ищем статью в 103 записях. Учитываем сокращения и варианты написания. Если подходящей статьи нет, не подставляем произвольную. У статей есть метка источника, но в исходном снимке отсутствуют URL. |
 | [Объяснение](backend/services/explainer.py) | Второй вызов **Ollama, medgemma:4b** получает проверенную структуру и отрывки справочника. Инструкции отделены от данных. [Фильтр](backend/services/safety.py) скрывает ответ при некоторых признаках назначения лечения. Он не гарантирует безопасность или достоверность текста. |
 
@@ -69,7 +69,7 @@ python -m scripts.evaluate_retrieval --details
 python -m scripts.make_demo demo.png
 ```
 
-Тесты подменяют внешние сервисы. Отдельно в [CI](.github/workflows/checks.yml) собирается образ и проверяется распознавание синтетического PNG через Tesseract. Порядок запусков с реальной LLM и векторами указан в отчётах выше.
+Тесты подменяют внешние сервисы. Отдельно в [CI](.github/workflows/checks.yml) собирается образ и проверяется распознавание синтетического PNG через Tesseract. Проверка [Test the local demo](.github/workflows/demo.yml) запускает весь Compose, отправляет тестовый бланк в API и сравнивает два запроса к MedGemma на контрольных текстах. Её можно запустить вручную в GitHub Actions.
 
 Для нативного запуска установите `backend/requirements.txt` (для Chroma — `backend/requirements-chroma.txt`), Tesseract с языками `rus` и `eng` и Ollama. Запустите Ollama и выполните `ollama pull medgemma:4b`. В двух терминалах запустите `uvicorn backend.main:app --port 8000` и `streamlit run frontend/app.py --server.address 127.0.0.1`. Проверка связи с моделью — `python -m backend.test`.
 
