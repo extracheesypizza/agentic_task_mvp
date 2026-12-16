@@ -40,6 +40,7 @@ STATUS_MARKS = {
     "above_normal": {"выше нормы", "повышен", "above_normal", "high", "h", "↑"},
     "below_normal": {"ниже нормы", "понижен", "below_normal", "low", "l", "↓"},
     "normal": {"в норме", "normal"},
+    "critical": {"критично", "критический", "critical"},
 }
 
 
