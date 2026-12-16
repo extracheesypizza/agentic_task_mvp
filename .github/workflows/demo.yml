@@ -45,6 +45,11 @@ jobs:
           print("Extracted rows:", len(result["structured"]["findings"]))
           print("Retrieved articles:", len(result["retrieved_materials"]))
           PY
+      - name: Measure MedGemma on the held-out synthetic texts
+        run: |
+          docker compose exec -T ollama ollama list
+          docker compose exec -T backend python - --control --baseline < scripts/evaluate_extraction.py
+          docker compose exec -T backend python - --control < scripts/evaluate_extraction.py
       - name: Show startup diagnostics on failure
         if: failure()
         run: |
