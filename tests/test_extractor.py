@@ -109,12 +109,14 @@ def test_personal_metadata_is_discarded(monkeypatch):
 def test_statuses_already_supported_by_original_frontend_are_preserved(monkeypatch, status):
     payload = {**VALID, "findings": [{"parameter": "Hb", "value": "123", "status": status}]}
     chat = reply(monkeypatch, json.dumps(payload))
-    assert extractor.extract_structured("synthetic OCR")["findings"][0]["status"] == status
+    assert extractor.extract_structured(f"Hb 123 {status}")["findings"][0]["status"] == status
     chat.assert_called_once()
 
 
 @pytest.mark.parametrize(("line", "status", "expected"), [
     ("Hb 123 г/л", "normal", "unknown"),
+    ("Hb 123 г/л", "critical", "unknown"),
+    ("Hb 123 г/л критично", "critical", "critical"),
     ("Hb 123 г/л не в норме", "normal", "unknown"),
     ("Hb 123 г/л\nДругой 44 г/л выше нормы", "above_normal", "unknown"),
     ("Hb 123,4 г/л ниже нормы", "below_normal", "unknown"),
