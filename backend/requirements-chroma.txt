@@ -1,0 +1,4 @@
+# Optional vector search. Keep the same direct dependencies as lexical mode.
+-r requirements.txt
+chromadb==1.5.9
+sentence-transformers==5.3.0

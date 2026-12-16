@@ -12,6 +12,8 @@ sys.path.insert(0, str(FRONTEND))
 
 
 class FakeResponse:
+    status_code = 200
+
     def raise_for_status(self):
         return None
 
@@ -30,8 +32,8 @@ class MaterialsResponse(FakeResponse):
             "retrieved_materials": [
                 {
                     "term": "<script>alert(1)</script>",
-                    "source": "Минздрав",
-                    "source_url": "https://example.org/material",
+                    "source": "wikipedia_ru",
+                    "source_url": "https://ru.wikipedia.org/wiki/Hb",
                 }
             ],
         }
@@ -48,16 +50,16 @@ def test_analysis_result_survives_raw_json_toggle(monkeypatch):
         getvalue=lambda: b"image",
     )
     monkeypatch.setattr(upload_card, "render_upload", lambda: uploaded)
-    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: FakeResponse())
+    monkeypatch.setattr(requests.Session, "post", lambda *args, **kwargs: FakeResponse())
 
     app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
     assert not app.exception
     app.button[0].click().run()
 
-    assert "Анализ готов" in [element.value for element in app.markdown]
+    assert "Анализ готов" in [element.value for element in app.text]
     app.expander[0].toggle[0].set_value(True).run()
 
-    assert "Анализ готов" in [element.value for element in app.markdown]
+    assert "Анализ готов" in [element.value for element in app.text]
 
 
 def test_new_upload_clears_previous_analysis(monkeypatch):
@@ -74,16 +76,16 @@ def test_new_upload_clears_previous_analysis(monkeypatch):
 
     current_upload = [make_upload(b"first image")]
     monkeypatch.setattr(upload_card, "render_upload", lambda: current_upload[0])
-    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: FakeResponse())
+    monkeypatch.setattr(requests.Session, "post", lambda *args, **kwargs: FakeResponse())
 
     app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
     app.button[0].click().run()
-    assert "Анализ готов" in [element.value for element in app.markdown]
+    assert "Анализ готов" in [element.value for element in app.text]
 
     current_upload[0] = make_upload(b"different image")
     app.run()
 
-    assert "Анализ готов" not in [element.value for element in app.markdown]
+    assert "Анализ готов" not in [element.value for element in app.text]
 
 
 def test_invalid_analysis_response_shows_friendly_error(monkeypatch):
@@ -97,7 +99,7 @@ def test_invalid_analysis_response_shows_friendly_error(monkeypatch):
         getvalue=lambda: b"image",
     )
 
-    class InvalidResponse:
+    class InvalidResponse(FakeResponse):
         def raise_for_status(self):
             return None
 
@@ -107,18 +109,18 @@ def test_invalid_analysis_response_shows_friendly_error(monkeypatch):
     current_response = [FakeResponse()]
     monkeypatch.setattr(upload_card, "render_upload", lambda: uploaded)
     monkeypatch.setattr(
-        requests, "post", lambda *args, **kwargs: current_response[0]
+        requests.Session, "post", lambda *args, **kwargs: current_response[0]
     )
 
     app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
     app.button[0].click().run()
-    assert "Анализ готов" in [element.value for element in app.markdown]
+    assert "Анализ готов" in [element.value for element in app.text]
 
     current_response[0] = InvalidResponse()
     app.button[0].click().run()
 
     assert not app.exception
-    assert "Анализ готов" not in [element.value for element in app.markdown]
+    assert "Анализ готов" not in [element.value for element in app.text]
     assert any(
         "Сервер вернул некорректный ответ" in element.value for element in app.error
     )
@@ -132,7 +134,7 @@ def test_retrieved_materials_are_shown_as_literal_text_with_safe_link(monkeypatc
         name="result.png", type="image/png", size=4, getvalue=lambda: b"image"
     )
     monkeypatch.setattr(upload_card, "render_upload", lambda: uploaded)
-    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: MaterialsResponse())
+    monkeypatch.setattr(requests.Session, "post", lambda *args, **kwargs: MaterialsResponse())
 
     app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
     app.button[0].click().run()
@@ -143,11 +145,11 @@ def test_retrieved_materials_are_shown_as_literal_text_with_safe_link(monkeypatc
         "📚 Найденные справочные материалы",
     ]
     assert "<script>alert(1)</script>" in [element.value for element in app.text]
-    assert "Минздрав" in [element.value for element in app.text]
+    assert "Википедия на русском языке" in [element.value for element in app.text]
     assert any("не являются цитатами" in item.value for item in app.caption)
     links = app.get("link_button")
     assert len(links) == 1
-    assert links[0].proto.url == "https://example.org/material"
+    assert links[0].proto.url == "https://ru.wikipedia.org/wiki/Hb"
 
 
 @pytest.mark.parametrize(
@@ -158,6 +160,9 @@ def test_retrieved_materials_are_shown_as_literal_text_with_safe_link(monkeypatc
         ("javascript:alert(1)", True),
         ("https://[broken", True),
         ("https://example.org:bad", True),
+        ("https://example.org/wiki/Hb", True),
+        ("https://ru.wikipedia.org@evil.example/wiki/Hb", True),
+        ("https://ru.wikipedia.org.evil.example/wiki/Hb", True),
     ],
 )
 def test_material_without_safe_url_has_source_and_no_link(monkeypatch, source_url, include_url):
@@ -179,7 +184,7 @@ def test_material_without_safe_url_has_source_and_no_link(monkeypatch, source_ur
         name="result.png", type="image/png", size=4, getvalue=lambda: b"image"
     )
     monkeypatch.setattr(upload_card, "render_upload", lambda: uploaded)
-    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: NoUrlResponse())
+    monkeypatch.setattr(requests.Session, "post", lambda *args, **kwargs: NoUrlResponse())
     app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
     app.button[0].click().run()
     assert not app.exception
@@ -198,7 +203,7 @@ def test_material_expander_hidden_when_missing_or_empty_and_survives_rerun(monke
     )
     responses = [MaterialsResponse()]
     monkeypatch.setattr(upload_card, "render_upload", lambda: uploaded)
-    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: responses[0])
+    monkeypatch.setattr(requests.Session, "post", lambda *args, **kwargs: responses[0])
 
     app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
     app.button[0].click().run()
@@ -226,3 +231,71 @@ def test_material_expander_hidden_when_missing_or_empty_and_survives_rerun(monke
     app.button[0].click().run()
     assert not app.exception
     assert len(app.expander) == 1
+
+
+def test_model_text_is_literal_and_clear_starts_a_new_upload(monkeypatch):
+    import requests
+    import components.upload_card as upload_card
+
+    marker = "![tracking](https://external.example/scan)"
+
+    class ModelResponse(FakeResponse):
+        def json(self):
+            return {
+                "explanation": marker,
+                "structured": {
+                    "findings": [{"parameter": marker, "value": 0, "reference_range": marker}],
+                    "medications": [{"name": marker}],
+                },
+            }
+
+    uploaded = SimpleNamespace(type="image/png", getvalue=lambda: b"image")
+    monkeypatch.setattr(upload_card, "render_upload", lambda: uploaded)
+    monkeypatch.setattr(requests.Session, "post", lambda *args, **kwargs: ModelResponse())
+    app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
+    app.button[0].click().run()
+    assert not app.exception
+    assert sum(marker in item.value for item in app.text) == 4
+    assert not any(marker in item.value for item in [*app.markdown, *app.caption])
+
+    app.button[1].click().run()
+    assert not app.exception
+    assert app.session_state["upload_version"] == 1
+    assert app.session_state["analysis_result"] is None
+    assert not any(marker in item.value for item in app.text)
+
+
+def test_backend_error_does_not_echo_private_data(monkeypatch):
+    import requests
+    import components.upload_card as upload_card
+
+    uploaded = SimpleNamespace(type="image/png", getvalue=lambda: b"image")
+    response = requests.Response()
+    response.status_code = 422
+    response._content = b"private data"
+    monkeypatch.setattr(upload_card, "render_upload", lambda: uploaded)
+    monkeypatch.setattr(requests.Session, "post", lambda *args, **kwargs: response)
+    app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
+    app.button[0].click().run()
+    assert not app.exception
+    assert "Не удалось прочитать" in app.error[0].value
+    assert "private data" not in app.error[0].value
+
+
+def test_preview_rejects_mislabeled_images_before_display(monkeypatch):
+    from io import BytesIO
+    from unittest.mock import Mock
+    from PIL import Image
+    from components import upload_card
+
+    buf = BytesIO()
+    Image.new("RGB", (8, 8)).save(buf, format="PNG")
+    upload = SimpleNamespace(type="image/jpeg", size=len(buf.getvalue()), getvalue=buf.getvalue)
+    monkeypatch.setattr(upload_card.st, "file_uploader", lambda **kw: upload)
+    show = Mock()
+    monkeypatch.setattr(upload_card.st, "image", show)
+    assert upload_card.render_upload() is None
+    show.assert_not_called()
+    upload.type = "image/png"
+    assert upload_card.render_upload() is upload
+    show.assert_called_once()

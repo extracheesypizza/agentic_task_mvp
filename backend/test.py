@@ -13,11 +13,11 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO)
     try:
         result = chat(
-            system_prompt="You are a helpful assistant.",
-            user_prompt="Что такое гемоглобин?",
+            system_prompt="Ответь по-русски одним словом.",
+            user_prompt="Напиши слово «готово».",
             model=settings.model_explanation,
         )
-    except (OpenAIError, RuntimeError) as exc:
+    except (OpenAIError, RuntimeError, ValueError) as exc:
         print(
             f"LLM check failed ({type(exc).__name__}). "
             "Check that Ollama is running and the configured MODEL_EXPLANATION is available.",

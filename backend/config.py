@@ -1,3 +1,6 @@
+from typing import Literal
+
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 
@@ -9,7 +12,7 @@ class Settings(BaseSettings):
     model_extraction: str = "medgemma:4b"
     model_explanation: str = "medgemma:4b"
 
-    # ── Local embeddings (sentence-transformers) ──────────────────
+    rag_mode: Literal["lexical", "chroma"] = "lexical"
     embedding_model: str = "all-MiniLM-L6-v2"
 
     # ── ChromaDB ──────────────────────────────────────────────────
@@ -19,7 +22,7 @@ class Settings(BaseSettings):
     tesseract_lang: str = "eng+rus"
 
     # ── Upload limits ─────────────────────────────────────────────
-    max_upload_size_mb: int = 10
+    max_upload_size_mb: int = Field(default=10, ge=1, le=25)
 
     # ── App ───────────────────────────────────────────────────────
     backend_url: str = "http://localhost:8000"

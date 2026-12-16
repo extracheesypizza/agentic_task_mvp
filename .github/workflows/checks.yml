@@ -1,0 +1,52 @@
+name: Check MedTranslate
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Check configuration and repository hygiene
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -vE '^\.env(\.glossary)?\.example$'; then
+            exit 1
+          fi
+          cp .env.example .env
+          docker compose config --quiet
+          RAG_MODE=chroma docker compose -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
+      - name: Run tests and retrieval benchmark
+        run: |
+          python -m pip install -r requirements-test.txt
+          python -m pytest -q tests
+          python -m scripts.check_glossary
+          python -m scripts.evaluate_retrieval
+      - name: Check the application image without external inference
+        run: |
+          python -m scripts.make_demo /tmp/medtranslate.png
+          docker build -t medtranslate:test .
+          docker run --rm --network=none -v /tmp/medtranslate.png:/demo.png:ro medtranslate:test python -c '
+          import os
+          from pathlib import Path
+          from backend.main import app
+          from backend.services.ocr import extract_text_from_image
+          from backend.routers.health import ocr_available, index_status
+          assert os.getuid() != 0 and not Path(".env").exists()
+          assert Path("frontend/app.py").is_file()
+          assert ocr_available() and index_status()["ready"]
+          text = extract_text_from_image(Path("/demo.png").read_bytes())
+          assert "138" in text
+          '

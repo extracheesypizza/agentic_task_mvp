@@ -1,42 +1,40 @@
-"""Validate model output without interpreting or changing clinical values."""
+"""Accept only fields used to explain the document. Discard arbitrary metadata."""
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
-class Finding(BaseModel):
-    model_config = ConfigDict(strict=True, extra="allow")
+class DocumentFields(BaseModel):
+    model_config = ConfigDict(
+        strict=True, extra="ignore", allow_inf_nan=False, str_max_length=256,
+    )
 
-    parameter: str | None = None
+
+class Finding(DocumentFields):
+    parameter: str = Field(min_length=1, pattern=r"\S")
     value: str | int | float | None = None
     unit: str | None = None
     reference_range: str | None = None
-    status: Literal["below_normal", "normal", "above_normal", "unknown", "critical", "unreadable"] | None = "unknown"
+    status: Literal[
+        "below_normal", "normal", "above_normal", "unknown", "critical", "unreadable"
+    ] | None = "unknown"
 
 
-class Medication(BaseModel):
-    model_config = ConfigDict(strict=True, extra="allow")
-
-    name: str | None = None
+class Medication(DocumentFields):
+    name: str = Field(min_length=1, pattern=r"\S")
     dosage: str | None = None
     frequency: str | None = None
 
 
-class Extraction(BaseModel):
-    # Preserve additional metadata from existing model responses for API consumers.
-    model_config = ConfigDict(strict=True, extra="allow")
-
+class Extraction(DocumentFields):
     document_type: Literal["lab_result", "prescription", "discharge_summary", "unreadable", "other"]
-    findings: list[Finding] = Field(default_factory=list)
-    medications: list[Medication] = Field(default_factory=list)
-    patient_info: dict[str, Any] | None = None
-    raw_notes: str | None = None
+    findings: list[Finding] = Field(default_factory=list, max_length=50)
+    medications: list[Medication] = Field(default_factory=list, max_length=25)
 
     @field_validator("findings", "medications", mode="before")
     @classmethod
     def normalize_absent_lists(cls, value):
-        # The prompt permits null for absent fields; downstream code expects lists.
         return [] if value is None else value
 
     @model_validator(mode="after")

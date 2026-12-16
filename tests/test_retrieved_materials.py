@@ -29,6 +29,7 @@ def retrieval(monkeypatch):
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module.settings, "rag_mode", "chroma")
     collection = Mock()
     collection.count.return_value = 2
     monkeypatch.setattr(module, "_get_collection", Mock(return_value=collection))
@@ -53,7 +54,7 @@ def test_same_query_and_order_produce_unchanged_context_and_matching_materials(r
     ]
 
 
-@pytest.mark.parametrize("url", [None, "", 7, "javascript:alert(1)", "https://", "https://[broken", "https://example.org:bad"])
+@pytest.mark.parametrize("url", [None, "", 7, "javascript:alert(1)", "https://", "https://[broken", "https://example.org:bad", "https://user@example.org"])
 def test_invalid_optional_url_does_not_remove_context(retrieval, url):
     module, collection = retrieval
     collection.query.return_value = {"documents": [["definition"]], "metadatas": [[{"term": "Hb", "source_url": url}]]}

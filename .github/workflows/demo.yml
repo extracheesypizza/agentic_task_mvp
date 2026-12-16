@@ -1,0 +1,64 @@
+name: Test the local demo
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/demo.yml"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "backend/requirements.txt"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  demo:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the default stack with MedGemma
+        run: |
+          cp .env.example .env
+          docker compose up --build --wait --wait-timeout 720
+          docker compose ps -a
+          curl --retry 12 --retry-delay 3 --retry-connrefused -fsS http://127.0.0.1:8501/_stcore/health
+          curl -fsS http://127.0.0.1:8000/health/ready
+      - name: Analyze a synthetic report through the public API contract
+        run: |
+          docker compose exec -T backend python -m scripts.make_demo /home/app/demo.png
+          docker compose cp backend:/home/app/demo.png ./demo.png
+          curl --max-time 310 --fail-with-body -sS -F 'file=@demo.png;type=image/png' \
+            http://127.0.0.1:8000/api/analyze -o result.json
+          python3 - <<'PY'
+          import json
+          with open("result.json") as source:
+              result = json.load(source)
+          assert set(result) == {"structured", "explanation", "retrieved_materials"}
+          assert result["explanation"].strip()
+          assert result["structured"]["findings"]
+          assert isinstance(result["retrieved_materials"], list)
+          print("Extracted rows:", len(result["structured"]["findings"]))
+          print("Retrieved articles:", len(result["retrieved_materials"]))
+          PY
+      - name: Measure MedGemma on the held-out synthetic texts
+        run: |
+          docker compose exec -T ollama ollama list
+          docker compose exec -T backend python - --control --baseline < scripts/evaluate_extraction.py
+          docker compose exec -T backend python - --control < scripts/evaluate_extraction.py
+      - name: Show startup diagnostics on failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail=40 ollama-init backend frontend
+      - name: Stop the disposable test stack
+        if: always()
+        run: docker compose down --volumes

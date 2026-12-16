@@ -1,78 +1,40 @@
-# backend/rag/retriever.py
-"""
-Retrieve plain-language medical term definitions from ChromaDB.
-
-The collection is opened lazily on first use and built automatically
-from glossary.json if it does not exist yet — so the app starts cleanly
-in a fresh Docker container with an empty volume.
-"""
+"""Retrieve definitions and source metadata from the same matching records."""
 
 import logging
+from functools import lru_cache
 from urllib.parse import urlsplit
 
-import chromadb
-from chromadb.config import Settings as ChromaSettings
-from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
-
 from backend.config import settings
+from backend.rag.lexical import Glossary, load_records
 
 logger = logging.getLogger(__name__)
 
 COLLECTION_NAME = "medical_glossary"
 
-_client: chromadb.api.ClientAPI | None = None
-_collection = None
+
+@lru_cache(maxsize=1)
+def _get_glossary() -> Glossary:
+    return Glossary(load_records())
 
 
-def _get_client() -> chromadb.api.ClientAPI:
-    """ChromaDB client with telemetry disabled (avoids posthog warnings)."""
-    global _client
-    if _client is None:
-        _client = chromadb.PersistentClient(
-            path=settings.chroma_persist_dir,
-            settings=ChromaSettings(anonymized_telemetry=False),
-        )
-    return _client
-
-
+@lru_cache(maxsize=1)
 def _get_collection():
-    """
-    Open the glossary collection, building it on demand if missing.
-    Called lazily so a missing index never crashes the app at import time.
-    """
-    global _collection
-    if _collection is not None:
-        return _collection
+    """Load optional Chroma dependencies only in vector mode."""
+    import chromadb
+    from chromadb.config import Settings as ChromaSettings
+    from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
 
-    client = _get_client()
-    embed_fn = SentenceTransformerEmbeddingFunction(
-        model_name=settings.embedding_model
+    client = chromadb.PersistentClient(
+        path=settings.chroma_persist_dir,
+        settings=ChromaSettings(anonymized_telemetry=False),
     )
-
-    try:
-        _collection = client.get_collection(
-            name=COLLECTION_NAME, embedding_function=embed_fn
-        )
-        logger.info(
-            "Loaded collection '%s' with %d terms.",
-            COLLECTION_NAME,
-            _collection.count(),
-        )
-    except Exception:
-        logger.warning(
-            "Collection '%s' not found at %s — building it from glossary.json.",
-            COLLECTION_NAME,
-            settings.chroma_persist_dir,
-        )
-        # Imported here to keep module import cheap and avoid cycles
+    embed_fn = SentenceTransformerEmbeddingFunction(model_name=settings.embedding_model)
+    collection = client.get_or_create_collection(name=COLLECTION_NAME, embedding_function=embed_fn)
+    if collection.count() == 0:
         from backend.rag.build_index import build_index
 
         build_index()
-        _collection = client.get_collection(
-            name=COLLECTION_NAME, embedding_function=embed_fn
-        )
-
-    return _collection
+    return collection
 
 
 def get_context(terms: list[str], top_k: int = 5) -> str:
@@ -81,53 +43,67 @@ def get_context(terms: list[str], top_k: int = 5) -> str:
     return context
 
 
-def get_context_with_materials(terms: list[str], top_k: int = 5) -> tuple[str, list[dict]]:
-    """Return the original prompt context and its materials from one query."""
-    if not terms:
-        return "", []
+def _matches(terms: list[str], top_k: int):
+    if settings.rag_mode == "lexical":
+        glossary = _get_glossary()
+        for label in terms:
+            if entry := glossary.lookup(label):
+                yield entry["plain"], entry
+        return
 
     collection = _get_collection()
     count = collection.count()
     if count == 0:
         logger.warning("Collection is empty — returning no RAG context.")
-        return "", []
+        return
 
     results = collection.query(
         query_texts=terms,
         n_results=min(top_k, count),
     )
+    for docs, metas in zip(results["documents"], results["metadatas"]):
+        yield from zip(docs, metas)
 
+
+def _source_url(url) -> str | None:
+    if not isinstance(url, str):
+        return None
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+            return None
+        parsed.port  # Reject a malformed port without dropping the entry.
+    except ValueError:
+        return None
+    return url
+
+
+def get_context_with_materials(terms: list[str], top_k: int = 5) -> tuple[str, list[dict]]:
+    """Return at most one exact match or top_k vector neighbors per label."""
+    if not terms or top_k <= 0:
+        return "", []
     context_parts: list[str] = []
     materials: list[dict] = []
     seen: set[str] = set()
 
-    for docs, metas in zip(results["documents"], results["metadatas"]):
-        for doc, meta in zip(docs, metas):
-            term_name = meta.get("term", "")
-            if term_name in seen:
-                continue
-            seen.add(term_name)
+    for doc, meta in _matches(terms, top_k):
+        term_name = meta.get("term", "")
+        if not term_name or term_name in seen:
+            continue
+        seen.add(term_name)
 
-            entry = f"**{term_name}**: {doc}"
-            if unit := meta.get("unit"):
-                entry += f"\n  - Единицы измерения: {unit}"
-            if ref := meta.get("reference_range"):
-                entry += f"\n  - Референсные значения: {ref}"
-            context_parts.append(entry)
-            source = meta.get("source")
-            url = meta.get("source_url")
-            try:
-                parsed = urlsplit(url) if isinstance(url, str) else None
-                valid_url = parsed is not None and parsed.scheme in {"http", "https"} and bool(parsed.hostname)
-                if parsed is not None:
-                    parsed.port  # Reject malformed optional ports without dropping the entry.
-            except ValueError:
-                valid_url = False
-            materials.append({
-                "term": term_name,
-                "source": source if isinstance(source, str) and source.strip() else None,
-                "source_url": url if valid_url else None,
-            })
+        entry = f"**{term_name}**: {doc}"
+        if unit := meta.get("unit"):
+            entry += f"\n  - Единицы измерения: {unit}"
+        if ref := meta.get("reference_range"):
+            entry += f"\n  - Референсные значения: {ref}"
+        context_parts.append(entry)
+        source = meta.get("source")
+        materials.append({
+            "term": term_name,
+            "source": source if isinstance(source, str) and source.strip() else None,
+            "source_url": _source_url(meta.get("source_url")),
+        })
 
     return "\n\n".join(context_parts), materials
 
@@ -135,7 +111,8 @@ def get_context_with_materials(terms: list[str], top_k: int = 5) -> tuple[str, l
 def index_status() -> dict:
     """Used by /health/ready to report RAG state."""
     try:
-        col = _get_collection()
-        return {"collection": COLLECTION_NAME, "terms": col.count(), "ready": True}
-    except Exception as e:
-        return {"collection": COLLECTION_NAME, "terms": 0, "ready": False, "error": str(e)}
+        count = _get_glossary().size if settings.rag_mode == "lexical" else _get_collection().count()
+    except Exception as exc:
+        logger.error("Glossary unavailable: %s", type(exc).__name__)
+        count = 0
+    return {"collection": COLLECTION_NAME, "mode": settings.rag_mode, "terms": count, "ready": count > 0}

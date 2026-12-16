@@ -8,6 +8,7 @@ import requests
 import os
 import hashlib
 
+from analysis_client import analyze
 from config import APP_TITLE, APP_SUBTITLE, BACKEND_URL
 from components.upload_card import render_upload
 from components.result_display import render_explanation
@@ -25,13 +26,25 @@ st.set_page_config(
 # ── Custom CSS ────────────────────────────────────────────────────────
 css_path = os.path.join(os.path.dirname(__file__), "styles", "custom.css")
 if os.path.exists(css_path):
-    with open(css_path) as f:
-        st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
+    with open(css_path, encoding="utf-8") as f:
+        st.html(f"<style>{f.read()}</style>")
 
 # ── Header ────────────────────────────────────────────────────────────
 st.title(APP_TITLE)
 st.caption(APP_SUBTITLE)
+st.info(
+    "Для демонстрации используйте вымышленный пример. Перед загрузкой закройте "
+    "ФИО, дату рождения, штрихкоды и другие личные данные."
+)
 st.divider()
+
+
+def clear_document():
+    st.session_state.pop("analysis_upload_identity", None)
+    st.session_state.pop("analysis_result", None)
+    # A new uploader key also clears the file selected in the browser.
+    st.session_state["upload_version"] = st.session_state.get("upload_version", 0) + 1
+
 
 # ── Upload section ────────────────────────────────────────────────────
 uploaded_file = render_upload()
@@ -42,33 +55,33 @@ if uploaded_file is not None:
         st.session_state["analysis_upload_identity"] = upload_identity
         st.session_state["analysis_result"] = None
 
-    if st.button("🔍 Анализировать", type="primary", use_container_width=True):
+    if st.button("🔍 Анализировать", type="primary", width="stretch"):
         # A failed request must not leave the previous analysis visible.
         st.session_state["analysis_result"] = None
-        with st.spinner("Читаем документ... Это может занять 10–20 секунд."):
+        with st.spinner("Читаем документ и готовим объяснение. Это может занять несколько минут."):
             try:
-                resp = requests.post(
-                    f"{BACKEND_URL}/api/analyze",
-                    files={"file": (uploaded_file.name, uploaded_file.getvalue(), uploaded_file.type)},
-                    timeout=120,
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                if (
-                    not isinstance(data, dict)
-                    or not isinstance(data.get("explanation"), str)
-                    or not isinstance(data.get("structured"), dict)
-                ):
-                    raise ValueError("unexpected response shape")
-                st.session_state["analysis_result"] = data
-            except requests.exceptions.ConnectionError:
-                st.error("❌ Не удалось подключиться к серверу.")
+                st.session_state["analysis_result"] = analyze(uploaded_file, BACKEND_URL)
             except requests.exceptions.Timeout:
                 st.error("⏱ Сервер не ответил вовремя. Попробуйте ещё раз.")
+            except requests.exceptions.ConnectionError:
+                st.error("❌ Не удалось подключиться к серверу.")
             except requests.exceptions.HTTPError as e:
-                st.error(f"❌ Ошибка: {e.response.status_code} — {e.response.text}")
+                # Never expose raw backend errors, OCR text or stack traces.
+                messages = {
+                    400: "Проверьте формат изображения. Поддерживаются PNG и JPEG.",
+                    408: "Загрузка прервалась. Попробуйте ещё раз.",
+                    429: "Оба обработчика заняты. Повторите попытку позже.",
+                    413: "Файл слишком большой. Уменьшите размер изображения.",
+                    422: "Не удалось прочитать документ. Попробуйте более чёткий снимок.",
+                    429: "Сервис занят. Повторите попытку через минуту.",
+                    502: "Модель не смогла обработать документ. Попробуйте ещё раз.",
+                    503: "Сервис временно недоступен. Повторите попытку позже.",
+                }
+                status = e.response.status_code if e.response is not None else None
+                st.error(messages.get(status, "Не удалось обработать документ. Попробуйте позже."))
             except (ValueError, requests.exceptions.RequestException):
                 st.error("❌ Сервер вернул некорректный ответ. Попробуйте ещё раз.")
+    st.button("Очистить файл и результат", on_click=clear_document)
 else:
     st.session_state.pop("analysis_upload_identity", None)
     st.session_state.pop("analysis_result", None)

@@ -1,65 +1,137 @@
-"""
-POST /api/analyze — main endpoint.
-Upload an image → get a plain-language medical explanation.
-"""
+"""Bound and validate an upload before starting the local analysis pipeline."""
 
+import asyncio
 import logging
+from threading import BoundedSemaphore
 
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from openai import OpenAIError
-from PIL import Image, UnidentifiedImageError
+from PIL import UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.formparsers import MultiPartException
 
 from backend.config import settings
-from backend.services.ocr import extract_text_from_image
-from backend.services.extractor import extract_structured
 from backend.rag.retriever import get_context_with_materials
 from backend.services.explainer import explain
+from backend.services.extractor import extract_structured
+from backend.services.ocr import extract_text_from_image
 from backend.services.safety import sanitize
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+FORM_OVERHEAD = 16 * 1024
+FORM_TIMEOUT_SECONDS = 30
+MAX_OCR_CHARS = 12_000
+FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/jpg": "JPEG"}
+_slots = BoundedSemaphore(2)
+
+
+async def _bounded_upload(request: Request) -> Request:
+    """FastAPI otherwise parses and spools the entire form before analyze runs."""
+    limit = settings.max_upload_size_mb * 1024 * 1024 + FORM_OVERHEAD
+    try:
+        length = int(request.headers.get("content-length", "0"))
+    except ValueError:
+        raise HTTPException(400, "Некорректный размер запроса.") from None
+    if length > limit:
+        raise HTTPException(413, "Слишком большой запрос.")
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if length < 0 or media_type != "multipart/form-data":
+        raise HTTPException(400, "Загрузите один файл в формате PNG или JPEG.")
+
+    received = 0
+
+    async def receive():
+        nonlocal received
+        message = await request.receive()
+        received += len(message.get("body", b""))
+        if received > limit:
+            # Starlette closes partial temporary files on MultiPartException.
+            raise MultiPartException("Request too large")
+        return message
+
+    bounded = Request(request.scope, receive)
+    try:
+        # Cache the form on the same Request FastAPI will validate and close.
+        async with asyncio.timeout(FORM_TIMEOUT_SECONDS):
+            await bounded.form(max_files=1, max_fields=0)
+    except TimeoutError:
+        raise HTTPException(408, "Истекло время загрузки. Повторите попытку.") from None
+    except (StarletteHTTPException, ValueError):
+        if received > limit:
+            raise HTTPException(413, "Слишком большой запрос.") from None
+        raise HTTPException(400, "Загрузите один файл в формате PNG или JPEG.") from None
+    return bounded
+
+
+class UploadRoute(APIRoute):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def limited(request: Request) -> Response:
+            if not _slots.acquire(blocking=False):
+                raise HTTPException(429, "Сервис занят. Повторите попытку позже.")
+            try:
+                upload = await _bounded_upload(request)
+                response = await handle(upload)
+                response.headers["Cache-Control"] = "no-store"
+                return response
+            except (StarletteHTTPException, RequestValidationError):
+                raise
+            except Exception as exc:
+                # Provider exceptions and their tracebacks can include document text.
+                logger.error("Analysis failed: %s", type(exc).__name__)
+                raise HTTPException(500, "Не удалось обработать документ.") from None
+            finally:
+                _slots.release()
+
+        return limited
+
+
+router = APIRouter(route_class=UploadRoute)
 
 
 @router.post("/api/analyze")
 async def analyze(file: UploadFile = File(...)):
-    # ── Validate ──────────────────────────────────────────────────
-    if not file.content_type or not file.content_type.startswith("image/"):
-        raise HTTPException(400, "Upload an image (PNG/JPG).")
+    expected_format = FORMATS.get((file.content_type or "").lower())
+    if not expected_format:
+        raise HTTPException(400, "Загрузите изображение PNG или JPEG.")
 
     max_bytes = settings.max_upload_size_mb * 1024 * 1024
     image_bytes = await file.read(max_bytes + 1)
+    await file.close()
     if len(image_bytes) > max_bytes:
-        raise HTTPException(413, f"File too large (max {settings.max_upload_size_mb} MB).")
+        raise HTTPException(413, f"Файл превышает лимит {settings.max_upload_size_mb} МБ.")
 
-    # ── 1. OCR (local, free) ─────────────────────────────────────
     try:
-        raw_text = await run_in_threadpool(extract_text_from_image, image_bytes, lang=settings.tesseract_lang)
-    except (UnidentifiedImageError, Image.DecompressionBombError):
-        raise HTTPException(422, "Could not decode this image. Upload a valid PNG/JPG.")
+        raw_text = await run_in_threadpool(
+            extract_text_from_image, image_bytes, lang=settings.tesseract_lang, expected_format=expected_format
+        )
+    except UnidentifiedImageError:
+        raise HTTPException(422, "Нужен корректный PNG или JPEG до 16 Мп и 8192 пикселей по каждой стороне.")
     except Exception as e:
         logger.error("OCR failed: %s", type(e).__name__)
-        raise HTTPException(500, "OCR processing failed.")
+        raise HTTPException(503, "Не удалось выполнить распознавание текста.")
+    del image_bytes
 
     if len(raw_text.strip()) < 20:
-        raise HTTPException(
-            422,
-            "Could not read text from this image. Try a clearer, well-lit photo.",
-        )
+        raise HTTPException(422, "Не удалось прочитать текст. Попробуйте более чёткое фото.")
+    if len(raw_text) > MAX_OCR_CHARS:
+        raise HTTPException(422, "Слишком много текста. Загрузите фрагмент документа.")
 
-    # ── 2. Structured extraction (LLM with fallback) ─────────────
     try:
         structured = await run_in_threadpool(extract_structured, raw_text)
     except ValueError:
-        raise HTTPException(502, "The model returned invalid document data. Please try again.")
+        raise HTTPException(502, "Модель не смогла извлечь данные. Повторите попытку.")
     except (RuntimeError, OpenAIError):
         logger.warning("Extraction model service unavailable")
-        raise HTTPException(503, "LLM service unavailable. Try again later.")
+        raise HTTPException(503, "Модель недоступна. Повторите попытку позже.")
 
     if structured.get("document_type") == "unreadable":
-        raise HTTPException(422, "Could not understand this document. Try a clearer photo.")
+        raise HTTPException(422, "Не удалось распознать документ. Попробуйте более чёткое фото.")
 
-    # ── 3. RAG context (local embeddings) ────────────────────────
     terms = [f["parameter"] for f in structured.get("findings", []) if f.get("parameter")]
     try:
         rag_context, retrieved_materials = (
@@ -67,26 +139,21 @@ async def analyze(file: UploadFile = File(...)):
         )
     except Exception as e:
         logger.error("Reference retrieval failed: %s", type(e).__name__)
-        raise HTTPException(503, "Reference service unavailable. Try again later.")
+        raise HTTPException(503, "Справочник недоступен. Повторите попытку позже.")
 
-    # ── 4. Explanation (LLM with fallback) ───────────────────────
     try:
         explanation = await run_in_threadpool(explain, structured, rag_context)
     except ValueError:
-        raise HTTPException(502, "The model returned an invalid explanation. Please try again.")
+        raise HTTPException(502, "Модель не смогла составить объяснение. Повторите попытку.")
     except (RuntimeError, OpenAIError):
         logger.warning("Explanation model service unavailable")
-        raise HTTPException(503, "LLM service unavailable. Try again later.")
+        raise HTTPException(503, "Модель недоступна. Повторите попытку позже.")
 
     if not isinstance(explanation, str) or not explanation.strip():
-        raise HTTPException(502, "The model returned an empty explanation. Please try again.")
-
-    # ── 5. Safety filter ─────────────────────────────────────────
-    explanation = sanitize(explanation)
+        raise HTTPException(502, "Модель вернула пустой ответ. Повторите попытку.")
 
     return {
-        "raw_text": raw_text,
         "structured": structured,
-        "explanation": explanation,
+        "explanation": sanitize(explanation),
         "retrieved_materials": retrieved_materials,
     }

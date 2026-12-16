@@ -1,24 +1,29 @@
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
-# System deps: Tesseract OCR + PDF support
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        tesseract-ocr \
-        tesseract-ocr-eng \
-        tesseract-ocr-rus \
-        poppler-utils \
-    && rm -rf /var/lib/apt/lists/*
-
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 
-COPY backend/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid app --create-home app \
+    && install -d -o app -g app /app/data
 
-# Pre-download the embedding model at build time (avoids cold start)
-RUN python -c "from sentence_transformers import SentenceTransformer; \
-    SentenceTransformer('all-MiniLM-L6-v2')"
+COPY backend/requirements*.txt ./backend/
+RUN python -m pip install --no-cache-dir -r backend/requirements.txt
+
+ARG RAG_MODE=lexical
+RUN case "$RAG_MODE" in \
+      lexical) ;; \
+      chroma) python -m pip install --no-cache-dir -r backend/requirements-chroma.txt ;; \
+      *) echo "Invalid RAG_MODE" >&2; exit 1 ;; \
+    esac
 
 COPY backend/ ./backend/
 COPY frontend/ ./frontend/
+COPY scripts/make_demo.py ./scripts/
 
+USER app
 EXPOSE 8000 8501
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -1,60 +1,45 @@
-# # backend/routers/health.py
-# from fastapi import APIRouter, Request
+"""Separate liveness from current dependency readiness."""
 
-# from backend.config import settings
+import subprocess
 
-# router = APIRouter(tags=["health"])
-
-
-# @router.get("/health")
-# async def health():
-#     """Liveness probe — the process is up."""
-#     return {"status": "ok"}
-
-
-# @router.get("/health/ready")
-# async def readiness(request: Request):
-#     """Readiness probe — process up AND dependencies usable."""
-#     from backend.rag.retriever import index_status
-
-#     rag = index_status()
-#     return {
-#         "status": "ready" if rag["ready"] else "degraded",
-#         "rag": rag,
-#         "llm_provider": "ollama (local)",
-#         "extraction_model": settings.model_extraction,
-#         "explanation_model": settings.model_explanation,
-#         "embedding_model": settings.embedding_model,
-#         "ocr_lang": settings.tesseract_lang,
-#     }
-
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from backend.config import settings
+from backend.rag.retriever import index_status
+from backend.services.llm_client import models_available
 
 router = APIRouter(tags=["health"])
 
 
+def ocr_available() -> bool:
+    try:
+        result = subprocess.run(
+            ["tesseract", "--list-langs"], timeout=3, capture_output=True, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    languages = set(result.stdout.decode(errors="replace").splitlines())
+    return set(settings.tesseract_lang.split("+")) <= languages
+
+
 @router.get("/health")
-async def health():
-    """Liveness probe — the process is up."""
+def health():
     return {"status": "ok"}
 
 
 @router.get("/health/ready")
-async def readiness():
-    """Readiness probe — process up AND dependencies usable."""
-    from backend.rag.retriever import index_status
-    from backend.services.llm_client import warmup_status
-
+def readiness(response: Response):
     rag = index_status()
-    llm = warmup_status()
-
+    llm = models_available()
+    ocr = ocr_available()
+    ready = bool(rag["ready"] and llm and ocr)
+    response.status_code = 200 if ready else 503
+    response.headers["Cache-Control"] = "no-store"
     return {
-        "status": "ready" if (rag["ready"] and llm["all_warm"]) else "degraded",
+        "status": "ready" if ready else "degraded",
         "rag": rag,
         "llm": llm,
-        "llm_provider": "ollama (local)",
+        "ocr": ocr,
         "extraction_model": settings.model_extraction,
         "explanation_model": settings.model_explanation,
     }
