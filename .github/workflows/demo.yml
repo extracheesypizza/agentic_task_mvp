@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: demo-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   demo:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
@@ -30,8 +34,8 @@ jobs:
           curl -fsS http://127.0.0.1:8000/health/ready
       - name: Analyze a synthetic report through the public API contract
         run: |
-          docker compose exec -T backend python -m scripts.make_demo /tmp/demo.png
-          docker compose cp backend:/tmp/demo.png ./demo.png
+          docker compose exec -T backend python -m scripts.make_demo /home/app/demo.png
+          docker compose cp backend:/home/app/demo.png ./demo.png
           curl --max-time 310 --fail-with-body -sS -F 'file=@demo.png;type=image/png' \
             http://127.0.0.1:8000/api/analyze -o result.json
           python3 - <<'PY'
