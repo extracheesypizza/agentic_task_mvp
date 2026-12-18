@@ -55,12 +55,25 @@ if uploaded_file is not None:
         st.session_state["analysis_upload_identity"] = upload_identity
         st.session_state["analysis_result"] = None
 
+    modes = {"reference": "Быстрая справка", "explanation": "Объяснение модели"}
+    mode = st.radio(
+        "Что показать после анализа",
+        options=list(modes),
+        format_func=modes.__getitem__,
+        index=0 if os.getenv("FAST_ANALYSIS_DEFAULT", "").lower() == "true" else 1,
+        horizontal=True,
+    )
     if st.button("🔍 Анализировать", type="primary", width="stretch"):
         # A failed request must not leave the previous analysis visible.
         st.session_state["analysis_result"] = None
-        with st.spinner("Читаем документ и готовим объяснение. Это может занять несколько минут."):
+        message = (
+            "Читаем документ и ищем термины в справочнике."
+            if mode == "reference"
+            else "Читаем документ и готовим объяснение. Это может занять несколько минут."
+        )
+        with st.spinner(message):
             try:
-                st.session_state["analysis_result"] = analyze(uploaded_file, BACKEND_URL)
+                st.session_state["analysis_result"] = analyze(uploaded_file, BACKEND_URL, mode=mode)
             except requests.exceptions.Timeout:
                 st.error("⏱ Сервер не ответил вовремя. Попробуйте ещё раз.")
             except requests.exceptions.ConnectionError:
@@ -90,7 +103,11 @@ else:
 data = st.session_state.get("analysis_result")
 if data is not None:
     st.divider()
-    render_explanation(data["explanation"])
+    if data.get("mode") == "reference":
+        st.subheader("Справка из глоссария")
+        st.text(data["explanation"])
+    else:
+        render_explanation(data["explanation"])
 
     with st.expander("📋 Структурированные данные"):
         render_structured(data["structured"])

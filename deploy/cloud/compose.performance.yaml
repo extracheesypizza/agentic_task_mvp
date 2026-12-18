@@ -16,3 +16,6 @@ services:
       MODEL_EXTRACTION: medgemma:4b-demo
       MODEL_EXPLANATION: medgemma:4b-demo
       BRIEF_EXPLANATION: "true"
+  frontend:
+    environment:
+      FAST_ANALYSIS_DEFAULT: "true"

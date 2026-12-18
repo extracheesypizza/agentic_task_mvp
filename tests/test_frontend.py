@@ -301,3 +301,24 @@ def test_preview_rejects_mislabeled_images_before_display(monkeypatch):
     show.assert_called_once()
     assert '<img src="data:image/jpeg;base64,' in show.call_args.args[0]
     assert "/media/" not in show.call_args.args[0]
+
+
+def test_demo_fast_mode_sends_reference_and_labels_the_result(monkeypatch):
+    from unittest.mock import Mock
+    import requests
+    import components.upload_card as upload_card
+
+    monkeypatch.setenv("FAST_ANALYSIS_DEFAULT", "true")
+    monkeypatch.setattr(upload_card, "render_upload", lambda: SimpleNamespace(
+        type="image/png", getvalue=lambda: b"image",
+    ))
+    post = Mock(return_value=FakeResponse())
+    monkeypatch.setattr(requests.Session, "post", post)
+    app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
+    app.button[0].click().run()
+    assert not app.exception
+    assert post.call_args.kwargs["params"] == {"mode": "reference"}
+    assert "Справка из глоссария" in [element.value for element in app.subheader]
+    app.radio[0].set_value("explanation").run()
+    app.button[0].click().run()
+    assert post.call_args.kwargs["params"] is None

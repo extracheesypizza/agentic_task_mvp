@@ -78,7 +78,9 @@ def _source_url(url) -> str | None:
     return url
 
 
-def get_context_with_materials(terms: list[str], top_k: int = 5) -> tuple[str, list[dict]]:
+def get_context_with_materials(
+    terms: list[str], top_k: int = 5, *, reference_only: bool = False
+) -> tuple[str, list[dict]]:
     """Return at most one exact match or top_k vector neighbors per label."""
     if not terms or top_k <= 0:
         return "", []
@@ -92,12 +94,19 @@ def get_context_with_materials(terms: list[str], top_k: int = 5) -> tuple[str, l
             continue
         seen.add(term_name)
 
-        entry = f"**{term_name}**: {doc}"
-        if unit := meta.get("unit"):
-            entry += f"\n  - Единицы измерения: {unit}"
-        if ref := meta.get("reference_range"):
-            entry += f"\n  - Референсные значения: {ref}"
-        context_parts.append(entry)
+        if reference_only:
+            summary = " ".join(doc.split())
+            if len(summary) > 320:
+                prefix = summary[:320]
+                summary = (prefix.rsplit(" ", 1)[0] if " " in prefix else prefix) + "…"
+            context_parts.append(f"{term_name} — {summary}")
+        else:
+            entry = f"**{term_name}**: {doc}"
+            if unit := meta.get("unit"):
+                entry += f"\n  - Единицы измерения: {unit}"
+            if ref := meta.get("reference_range"):
+                entry += f"\n  - Референсные значения: {ref}"
+            context_parts.append(entry)
         source = meta.get("source")
         materials.append({
             "term": term_name,

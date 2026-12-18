@@ -43,7 +43,7 @@ docker compose cp backend:/home/app/demo.png ./demo.png
 
 Демо развёрнуто на Ubuntu 24.04 в Yandex Compute Cloud. Docker Compose запускает Streamlit, FastAPI с Tesseract и Ollama с моделью `medgemma:4b`. Внешний доступ к Streamlit идёт через Caddy и Nginx по HTTPS с проверкой пароля. FastAPI и Ollama доступны внутри сети контейнеров.
 
-[Профиль для облачной ВМ](deploy/cloud/compose.performance.yaml) запускает те же веса MedGemma 4B в двух потоках CPU и ограничивает длину пояснения. Все извлечённые показатели по-прежнему выводятся в таблице. В обычной конфигурации пояснение остаётся подробным.
+[Профиль для облачной ВМ](deploy/cloud/compose.performance.yaml) использует два потока CPU для MedGemma 4B. По умолчанию на стенде доступна «Быстрая справка». MedGemma извлекает показатели, а сервис показывает определения из найденных статей. Чтобы получить пояснение от MedGemma, переключитесь на «Объяснение модели».
 
 
 ## Как устроен анализ

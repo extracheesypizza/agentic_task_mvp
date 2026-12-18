@@ -101,3 +101,17 @@ def test_optional_http_links_remain_attached_to_their_terms(retrieval, url):
     }
     _, materials = module.get_context_with_materials(["Hb"])
     assert materials == [{"term": "Hb", "source": None, "source_url": url}]
+
+
+def test_reference_text_is_bounded_and_excludes_reference_ranges(retrieval):
+    module, collection = retrieval
+    collection.query.return_value = {
+        "documents": [["A short definition. " * 40]],
+        "metadatas": [[{"term": "Hb", "unit": "g/l", "reference_range": "range fixture"}]],
+    }
+    context, materials = module.get_context_with_materials(["Hb"], reference_only=True)
+    assert context.startswith("Hb — A short definition.")
+    assert context.endswith("…")
+    assert len(context) < 340
+    assert "range fixture" not in context and "g/l" not in context
+    assert [m["term"] for m in materials] == ["Hb"]

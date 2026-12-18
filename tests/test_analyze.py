@@ -344,3 +344,15 @@ def test_model_timeout_returns_504(api, stage):
     client, module = api
     getattr(module, stage).side_effect = APITimeoutError(request=httpx.Request("POST", "http://model.invalid"))
     assert upload(client).status_code == 504
+
+
+def test_reference_mode_returns_glossary_without_a_second_model_call(api):
+    client, module = api
+    module.get_context_with_materials.return_value = ("Гемоглобин — переносит кислород.", [{"term": "Гемоглобин"}])
+    response = client.post("/api/analyze", params={"mode": "reference"}, files={"file": ("sample.png", b"fixture", "image/png")})
+    assert response.status_code == 200
+    assert response.json()["structured"]["findings"][0]["value"] == "123"
+    assert "переносит кислород" in response.json()["explanation"]
+    assert response.json()["retrieved_materials"] == [{"term": "Гемоглобин"}]
+    module.get_context_with_materials.assert_called_once_with(["Гемоглобин"], reference_only=True)
+    module.explain.assert_not_called()

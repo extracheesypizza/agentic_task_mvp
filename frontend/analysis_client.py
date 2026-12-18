@@ -20,7 +20,7 @@ def _rows(rows, fields):
     return result
 
 
-def analyze(upload, backend_url):
+def analyze(upload, backend_url, *, mode="explanation"):
     # Original filenames can contain the patient's full name.
     filename = "document.png" if upload.type == "image/png" else "document.jpg"
     with requests.Session() as client:
@@ -28,6 +28,7 @@ def analyze(upload, backend_url):
         client.trust_env = False
         response = client.post(
             f"{backend_url}/api/analyze",
+            params={"mode": mode} if mode != "explanation" else None,
             files={"file": (filename, upload.getvalue(), upload.type)},
             allow_redirects=False,
             # Allow for two extraction attempts, an explanation, and form/OCR work.
@@ -49,6 +50,7 @@ def analyze(upload, backend_url):
 
     return {
         "explanation": explanation,
+        "mode": mode,
         "structured": {
             "document_type": doc_type,
             "findings": _rows(

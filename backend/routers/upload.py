@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from threading import BoundedSemaphore
+from typing import Literal
 
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -94,7 +95,7 @@ router = APIRouter(route_class=UploadRoute)
 
 
 @router.post("/api/analyze")
-async def analyze(file: UploadFile = File(...)):
+async def analyze(file: UploadFile = File(...), mode: Literal["explanation", "reference"] = "explanation"):
     expected_format = FORMATS.get((file.content_type or "").lower())
     if not expected_format:
         raise HTTPException(400, "Загрузите изображение PNG или JPEG.")
@@ -137,12 +138,20 @@ async def analyze(file: UploadFile = File(...)):
 
     terms = [f["parameter"] for f in structured.get("findings", []) if f.get("parameter")]
     try:
+        options = {"reference_only": True} if mode == "reference" else {}
         rag_context, retrieved_materials = (
-            await run_in_threadpool(get_context_with_materials, terms) if terms else ("", [])
+            await run_in_threadpool(get_context_with_materials, terms, **options) if terms else ("", [])
         )
     except Exception as e:
         logger.error("Reference retrieval failed: %s", type(e).__name__)
         raise HTTPException(503, "Справочник недоступен. Повторите попытку позже.")
+
+    if mode == "reference":
+        return {
+            "structured": structured,
+            "explanation": sanitize(rag_context or "В справочнике нет совпадений с извлечёнными терминами."),
+            "retrieved_materials": retrieved_materials,
+        }
 
     try:
         explanation = await run_in_threadpool(explain, structured, rag_context)
