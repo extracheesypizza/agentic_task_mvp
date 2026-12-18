@@ -45,7 +45,7 @@ jobs:
           from backend.services.ocr import extract_text_from_image
           from backend.routers.health import ocr_available, index_status
           assert os.getuid() != 0 and not Path(".env").exists()
-          assert Path("frontend/app.py").is_file()
+          assert Path("frontend/app.py").is_file() and Path("frontend/assets/demo.png").is_file()
           assert ocr_available() and index_status()["ready"]
           text = extract_text_from_image(Path("/demo.png").read_bytes())
           assert "138" in text

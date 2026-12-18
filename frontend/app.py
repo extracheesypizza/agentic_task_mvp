@@ -3,10 +3,13 @@ MedTranslate — Streamlit frontend.
 Run: streamlit run frontend/app.py --server.port 8501
 """
 
-import streamlit as st
-import requests
-import os
 import hashlib
+import os
+from io import BytesIO
+from pathlib import Path
+
+import requests
+import streamlit as st
 
 from analysis_client import analyze
 from config import APP_TITLE, APP_SUBTITLE, BACKEND_URL
@@ -46,15 +49,54 @@ def clear_document():
     st.session_state["upload_version"] = st.session_state.get("upload_version", 0) + 1
 
 
+class DemoUpload(BytesIO):
+    type = "image/png"
+
+
+def run_analysis(upload, mode, *, demo=False):
+    # A failed request must not leave the previous analysis visible.
+    st.session_state["analysis_result"] = None
+    message = (
+        "Читаем документ и ищем термины в справочнике."
+        if mode == "reference"
+        else "Читаем документ и готовим объяснение. Это может занять несколько минут."
+    )
+    with st.spinner(message):
+        try:
+            result = analyze(upload, BACKEND_URL, mode=mode)
+            if demo:
+                result["source"] = "demo"
+            st.session_state["analysis_result"] = result
+        except requests.exceptions.Timeout:
+            st.error("⏱ Сервер не ответил вовремя. Попробуйте ещё раз.")
+        except requests.exceptions.ConnectionError:
+            st.error("❌ Не удалось подключиться к серверу.")
+        except requests.exceptions.HTTPError as e:
+            # Never expose raw backend errors, OCR text or stack traces.
+            messages = {
+                400: "Проверьте формат изображения. Поддерживаются PNG и JPEG.",
+                408: "Загрузка прервалась. Попробуйте ещё раз.",
+                413: "Файл слишком большой. Уменьшите размер изображения.",
+                422: "Не удалось прочитать документ. Попробуйте более чёткий снимок.",
+                429: "Сервис занят. Повторите попытку через минуту.",
+                502: "Модель не смогла обработать документ. Попробуйте ещё раз.",
+                503: "Сервис временно недоступен. Повторите попытку позже.",
+                504: "Модель не успела ответить. Попробуйте загрузить меньший фрагмент документа.",
+            }
+            status = e.response.status_code if e.response is not None else None
+            st.error(messages.get(status, "Не удалось обработать документ. Попробуйте позже."))
+        except (ValueError, requests.exceptions.RequestException):
+            st.error("❌ Сервер вернул некорректный ответ. Попробуйте ещё раз.")
+
+
 # ── Upload section ────────────────────────────────────────────────────
 uploaded_file = render_upload()
+upload_identity = hashlib.sha256(uploaded_file.getvalue()).hexdigest() if uploaded_file is not None else None
+if st.session_state.get("analysis_upload_identity") != upload_identity:
+    st.session_state["analysis_upload_identity"] = upload_identity
+    st.session_state["analysis_result"] = None
 
 if uploaded_file is not None:
-    upload_identity = hashlib.sha256(uploaded_file.getvalue()).hexdigest()
-    if st.session_state.get("analysis_upload_identity") != upload_identity:
-        st.session_state["analysis_upload_identity"] = upload_identity
-        st.session_state["analysis_result"] = None
-
     modes = {"reference": "Быстрая справка", "explanation": "Объяснение модели"}
     mode = st.radio(
         "Что показать после анализа",
@@ -64,45 +106,31 @@ if uploaded_file is not None:
         horizontal=True,
     )
     if st.button("🔍 Анализировать", type="primary", width="stretch"):
-        # A failed request must not leave the previous analysis visible.
-        st.session_state["analysis_result"] = None
-        message = (
-            "Читаем документ и ищем термины в справочнике."
-            if mode == "reference"
-            else "Читаем документ и готовим объяснение. Это может занять несколько минут."
-        )
-        with st.spinner(message):
-            try:
-                st.session_state["analysis_result"] = analyze(uploaded_file, BACKEND_URL, mode=mode)
-            except requests.exceptions.Timeout:
-                st.error("⏱ Сервер не ответил вовремя. Попробуйте ещё раз.")
-            except requests.exceptions.ConnectionError:
-                st.error("❌ Не удалось подключиться к серверу.")
-            except requests.exceptions.HTTPError as e:
-                # Never expose raw backend errors, OCR text or stack traces.
-                messages = {
-                    400: "Проверьте формат изображения. Поддерживаются PNG и JPEG.",
-                    408: "Загрузка прервалась. Попробуйте ещё раз.",
-                    413: "Файл слишком большой. Уменьшите размер изображения.",
-                    422: "Не удалось прочитать документ. Попробуйте более чёткий снимок.",
-                    429: "Сервис занят. Повторите попытку через минуту.",
-                    502: "Модель не смогла обработать документ. Попробуйте ещё раз.",
-                    503: "Сервис временно недоступен. Повторите попытку позже.",
-                    504: "Модель не успела ответить. Попробуйте загрузить меньший фрагмент документа.",
-                }
-                status = e.response.status_code if e.response is not None else None
-                st.error(messages.get(status, "Не удалось обработать документ. Попробуйте позже."))
-            except (ValueError, requests.exceptions.RequestException):
-                st.error("❌ Сервер вернул некорректный ответ. Попробуйте ещё раз.")
+        run_analysis(uploaded_file, mode)
     st.button("Очистить файл и результат", on_click=clear_document)
-else:
-    st.session_state.pop("analysis_upload_identity", None)
-    st.session_state.pop("analysis_result", None)
+
+if st.button(
+    "Проверить на демо-бланке",
+    type="primary" if uploaded_file is None else "secondary",
+    width="stretch",
+    help="Быстрая справка на вымышленном бланке с HGB и TSH.",
+):
+    try:
+        sample = Path(__file__).with_name("assets").joinpath("demo.png").read_bytes()
+    except OSError:
+        st.session_state["analysis_result"] = None
+        st.error("Демо-бланк недоступен. Можно загрузить изображение вручную.")
+    else:
+        run_analysis(DemoUpload(sample), "reference", demo=True)
 
 # ── Results ─────────────────────────────────────────────────────────
 data = st.session_state.get("analysis_result")
 if data is not None:
     st.divider()
+    if data.get("source") == "demo":
+        st.caption("Результат для вымышленного демо-бланка с HGB и TSH.")
+        if uploaded_file is None:
+            st.button("Очистить результат", on_click=clear_document)
     if data.get("mode") == "reference":
         st.subheader("Справка из глоссария")
         st.text(data["explanation"])

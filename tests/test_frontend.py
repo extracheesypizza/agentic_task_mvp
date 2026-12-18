@@ -322,3 +322,30 @@ def test_demo_fast_mode_sends_reference_and_labels_the_result(monkeypatch):
     app.radio[0].set_value("explanation").run()
     app.button[0].click().run()
     assert post.call_args.kwargs["params"] is None
+
+
+def test_demo_button_uses_bundled_png_without_a_file_upload(monkeypatch):
+    from unittest.mock import Mock
+
+    import requests
+    import components.upload_card as upload_card
+
+    post = Mock(return_value=FakeResponse())
+    monkeypatch.setattr(upload_card, "render_upload", lambda: None)
+    monkeypatch.setattr(requests.Session, "post", post)
+    app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
+    next(button for button in app.button if button.label == "Проверить на демо-бланке").click().run()
+
+    assert not app.exception
+    post.assert_called_once()
+    expected = (FRONTEND / "assets" / "demo.png").read_bytes()
+    assert post.call_args.kwargs["files"]["file"] == ("document.png", expected, "image/png")
+    assert post.call_args.kwargs["params"] == {"mode": "reference"}
+    assert "Справка из глоссария" in [element.value for element in app.subheader]
+    assert app.session_state["analysis_result"]["source"] == "demo"
+
+    app.run()
+    assert "Справка из глоссария" in [element.value for element in app.subheader]
+    assert post.call_count == 1
+    next(button for button in app.button if button.label == "Очистить результат").click().run()
+    assert "Справка из глоссария" not in [element.value for element in app.subheader]
