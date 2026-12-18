@@ -48,6 +48,8 @@ services:
     environment:
       <<: *models
       OLLAMA_BASE_URL: http://ollama:11434/v1
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-90}
+      MAX_CONCURRENT_ANALYSES: ${MAX_CONCURRENT_ANALYSES:-2}
       TESSERACT_LANG: ${TESSERACT_LANG:-eng+rus}
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-10}
       CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:8501","http://127.0.0.1:8501"]}'

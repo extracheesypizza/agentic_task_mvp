@@ -30,7 +30,8 @@ def analyze(upload, backend_url):
             f"{backend_url}/api/analyze",
             files={"file": (filename, upload.getvalue(), upload.type)},
             allow_redirects=False,
-            timeout=(5, 310),
+            # Allow for two extraction attempts, an explanation, and form/OCR work.
+            timeout=(5, 610),
         )
     response.raise_for_status()
     if response.status_code != 200:  # raise_for_status accepts redirects.

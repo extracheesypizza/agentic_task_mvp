@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434/v1"
     ollama_api_key: str = "ollama"  # not validated by Ollama, SDK requires a value
 
+    ollama_timeout_seconds: int = Field(default=90, ge=10, le=180)
+
     model_extraction: str = "medgemma:4b"
     model_explanation: str = "medgemma:4b"
 
@@ -23,6 +25,8 @@ class Settings(BaseSettings):
 
     # ── Upload limits ─────────────────────────────────────────────
     max_upload_size_mb: int = Field(default=10, ge=1, le=25)
+
+    max_concurrent_analyses: int = Field(default=2, ge=1, le=8)
 
     # ── App ───────────────────────────────────────────────────────
     backend_url: str = "http://localhost:8000"

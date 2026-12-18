@@ -4,7 +4,7 @@ import json
 import logging
 import re
 
-from openai import OpenAIError
+from openai import APITimeoutError, OpenAIError
 
 from backend.config import settings
 from backend.schemas import Extraction
@@ -128,6 +128,9 @@ def extract_structured(raw_text: str, max_retries: int = 2) -> dict:
         try:
             prompt = EXTRACTION_PROMPT + ("\nВерни только корректный JSON." if attempt else "")
             return check_fields(extract_candidate(raw_text, prompt), raw_text)
+        except APITimeoutError:
+            # Inference may still be running after the request times out.
+            raise
         except OpenAIError as e:
             last_error = e
             logger.warning("Extraction attempt %d failed: %s", attempt + 1, type(e).__name__)

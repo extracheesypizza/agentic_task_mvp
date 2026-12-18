@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
-from openai import APIConnectionError
+from openai import APIConnectionError, APITimeoutError
 
 from backend.services import extractor
 
@@ -151,3 +151,11 @@ def test_placeholder_alone_is_not_a_valid_prescription(monkeypatch):
     reply(monkeypatch, json.dumps({"document_type": "prescription", "medications": [{"name": "null"}]}))
     with pytest.raises(ValueError):
         extractor.extract_structured("Пустой бланк", max_retries=1)
+
+
+def test_model_timeout_is_not_retried(monkeypatch):
+    chat = Mock(side_effect=APITimeoutError(request=httpx.Request("POST", "http://model.invalid")))
+    monkeypatch.setattr(extractor, "chat", chat)
+    with pytest.raises(APITimeoutError):
+        extractor.extract_structured("synthetic OCR", max_retries=2)
+    chat.assert_called_once()

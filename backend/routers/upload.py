@@ -7,7 +7,7 @@ from threading import BoundedSemaphore
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from openai import OpenAIError
+from openai import APITimeoutError, OpenAIError
 from PIL import UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -25,7 +25,7 @@ FORM_OVERHEAD = 16 * 1024
 FORM_TIMEOUT_SECONDS = 30
 MAX_OCR_CHARS = 12_000
 FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/jpg": "JPEG"}
-_slots = BoundedSemaphore(2)
+_slots = BoundedSemaphore(settings.max_concurrent_analyses)
 
 
 async def _bounded_upload(request: Request) -> Request:
@@ -125,6 +125,9 @@ async def analyze(file: UploadFile = File(...)):
         structured = await run_in_threadpool(extract_structured, raw_text)
     except ValueError:
         raise HTTPException(502, "Модель не смогла извлечь данные. Повторите попытку.")
+    except APITimeoutError:
+        logger.warning("Extraction model timed out")
+        raise HTTPException(504, "Модель не успела извлечь данные.") from None
     except (RuntimeError, OpenAIError):
         logger.warning("Extraction model service unavailable")
         raise HTTPException(503, "Модель недоступна. Повторите попытку позже.")
@@ -145,6 +148,9 @@ async def analyze(file: UploadFile = File(...)):
         explanation = await run_in_threadpool(explain, structured, rag_context)
     except ValueError:
         raise HTTPException(502, "Модель не смогла составить объяснение. Повторите попытку.")
+    except APITimeoutError:
+        logger.warning("Explanation model timed out")
+        raise HTTPException(504, "Модель не успела составить объяснение.") from None
     except (RuntimeError, OpenAIError):
         logger.warning("Explanation model service unavailable")
         raise HTTPException(503, "Модель недоступна. Повторите попытку позже.")

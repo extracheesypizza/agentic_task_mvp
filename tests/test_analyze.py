@@ -14,7 +14,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from openai import APIConnectionError
+from openai import APIConnectionError, APITimeoutError
 from PIL import Image, UnidentifiedImageError
 
 from backend.services.safety import DISCLAIMER
@@ -337,3 +337,10 @@ def test_slow_analysis_does_not_block_other_api_requests(api):
         finally:
             release.set()
         assert analysis.result(timeout=3).status_code == 200
+
+
+@pytest.mark.parametrize("stage", ["extract_structured", "explain"])
+def test_model_timeout_returns_504(api, stage):
+    client, module = api
+    getattr(module, stage).side_effect = APITimeoutError(request=httpx.Request("POST", "http://model.invalid"))
+    assert upload(client).status_code == 504

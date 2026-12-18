@@ -293,9 +293,11 @@ def test_preview_rejects_mislabeled_images_before_display(monkeypatch):
     upload = SimpleNamespace(type="image/jpeg", size=len(buf.getvalue()), getvalue=buf.getvalue)
     monkeypatch.setattr(upload_card.st, "file_uploader", lambda **kw: upload)
     show = Mock()
-    monkeypatch.setattr(upload_card.st, "image", show)
+    monkeypatch.setattr(upload_card.st, "html", show)
     assert upload_card.render_upload() is None
     show.assert_not_called()
     upload.type = "image/png"
     assert upload_card.render_upload() is upload
     show.assert_called_once()
+    assert '<img src="data:image/jpeg;base64,' in show.call_args.args[0]
+    assert "/media/" not in show.call_args.args[0]

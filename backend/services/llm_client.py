@@ -29,7 +29,7 @@ def chat(
     json_mode: bool = False,
 ) -> str:
     options = {"response_format": {"type": "json_object"}} if json_mode else {}
-    with get_client() as client:
+    with get_client(timeout=settings.ollama_timeout_seconds) as client:
         response = client.chat.completions.create(
             model=model,
             messages=[

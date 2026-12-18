@@ -1,8 +1,10 @@
 """File upload widget with preview and validation."""
 
+import io
+from base64 import b64encode
+
 import streamlit as st
 from PIL import Image
-import io
 
 from config import ALLOWED_EXTENSIONS, MAX_UPLOAD_SIZE_MB
 
@@ -39,7 +41,14 @@ def render_upload():
                         st.warning("Выберите одно неподвижное изображение PNG или JPEG.")
                         return None
                     image.thumbnail((600, 600))
-                    st.image(image.convert("RGB"), caption="Предпросмотр", width="stretch")
+                    with io.BytesIO() as thumbnail:
+                        preview = image.convert("RGB")
+                        preview.info.clear()
+                        preview.save(thumbnail, format="JPEG", quality=80)
+                        encoded = b64encode(thumbnail.getvalue()).decode("ascii")
+                    # Deliver the preview in the current Streamlit session.
+                    st.html(f'<img src="data:image/jpeg;base64,{encoded}" alt="Предпросмотр" width="100%">')
+                    st.caption("Предпросмотр")
             except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
                 st.warning("Не удалось прочитать файл. Выберите изображение PNG или JPEG.")
                 return None
