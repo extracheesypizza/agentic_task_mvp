@@ -13,6 +13,7 @@ class Settings(BaseSettings):
 
     model_extraction: str = "medgemma:4b"
     model_explanation: str = "medgemma:4b"
+    brief_explanation: bool = False
 
     rag_mode: Literal["lexical", "chroma"] = "lexical"
     embedding_model: str = "all-MiniLM-L6-v2"

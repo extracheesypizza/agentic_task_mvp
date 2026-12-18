@@ -1,0 +1,2 @@
+FROM medgemma:4b
+PARAMETER num_thread 2

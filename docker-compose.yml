@@ -48,6 +48,7 @@ services:
     environment:
       <<: *models
       OLLAMA_BASE_URL: http://ollama:11434/v1
+      BRIEF_EXPLANATION: ${BRIEF_EXPLANATION:-false}
       OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-90}
       MAX_CONCURRENT_ANALYSES: ${MAX_CONCURRENT_ANALYSES:-2}
       TESSERACT_LANG: ${TESSERACT_LANG:-eng+rus}

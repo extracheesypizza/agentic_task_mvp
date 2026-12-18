@@ -1,0 +1,18 @@
+# Use with the root docker-compose.yml on the 2-vCPU demo VM.
+services:
+  ollama-init:
+    volumes:
+      - ./deploy/cloud/Modelfile:/opt/medtranslate/Modelfile:ro
+    command:
+      - |
+        if ! ollama show medgemma:4b > /dev/null 2>&1; then
+          ollama pull medgemma:4b
+        fi
+        if ! ollama show medgemma:4b-demo > /dev/null 2>&1; then
+          ollama create medgemma:4b-demo -f /opt/medtranslate/Modelfile
+        fi
+  backend:
+    environment:
+      MODEL_EXTRACTION: medgemma:4b-demo
+      MODEL_EXPLANATION: medgemma:4b-demo
+      BRIEF_EXPLANATION: "true"
