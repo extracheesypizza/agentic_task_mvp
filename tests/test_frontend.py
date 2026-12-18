@@ -374,3 +374,30 @@ def test_demo_load_shows_png_and_waits_for_selected_analysis_mode(monkeypatch):
     assert "Демо-бланк" not in [element.value for element in app.subheader]
     assert not app.radio
     assert post.call_count == 2
+
+
+def test_result_shows_printed_bounds_and_plain_language_statuses(monkeypatch):
+    import requests
+    import components.upload_card as upload_card
+
+    class IntervalsResponse(FakeResponse):
+        def json(self):
+            data = super().json()
+            data["structured"]["findings"] = [
+                {"parameter": "A", "value": "5", "reference_range": "4-6", "status": "normal"},
+                {"parameter": "B", "value": "7", "reference_range": "4-6", "status": "above_normal"},
+                {"parameter": "C", "value": "3", "reference_range": "4-6", "status": "below_normal"},
+            ]
+            return data
+
+    monkeypatch.setattr(upload_card, "render_upload", lambda: SimpleNamespace(
+        type="image/png", getvalue=lambda: b"image",
+    ))
+    monkeypatch.setattr(requests.Session, "post", lambda *args, **kwargs: IntervalsResponse())
+    app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
+    app.button[0].click().run()
+
+    assert not app.exception
+    values = [entry.value for entry in app.text]
+    for label in ("В норме", "Выше нормы", "Ниже нормы", "Референсные значения: 4-6"):
+        assert any(label in value for value in values)

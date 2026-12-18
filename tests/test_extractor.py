@@ -159,3 +159,42 @@ def test_model_timeout_is_not_retried(monkeypatch):
     with pytest.raises(APITimeoutError):
         extractor.extract_structured("synthetic OCR", max_retries=2)
     chat.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("value", "interval", "source", "expected"),
+    [
+        ("138", "120-160", "HGB 138g/L 120-160", "normal"),
+        ("120", "120-160", "HGB 120 g/L 120-160", "normal"),
+        ("160", "120-160", "HGB 160 g/L 120-160", "normal"),
+        ("119", "120-160", "HGB 119 g/L 120-160", "below_normal"),
+        ("161", "120-160", "HGB 161 g/L 120-160", "above_normal"),
+        ("2.10", "0.40 – 4.00", "HGB | 2,10 | g/L | 0,40-4,00", "normal"),
+        ("-1.10", "-4.00–-0.50", "HGB −1,10 g/L −4,00 - −0,50", "normal"),
+        ("138", None, "HGB 138 g/L", "unknown"),
+        ("138", "120-160", "HGB 138 g/L\nИнтервал 120-160", "unknown"),
+        ("138", "120-160", "HGB 136 g/L 120-160", "unknown"),
+        ("138", "120-160", "HGB <138 g/L 120-160", "unknown"),
+        ("138", "120-160", "HGB 138 mg/L 120-160", "unknown"),
+        ("138", "120-160", "HGB 138 g/L 130-150", "unknown"),
+        ("138", "160-120", "HGB 138 g/L 160-120", "unknown"),
+        ("138", "<160", "HGB 138 g/L <160", "unknown"),
+        ("138", "120-160", "HGB 138 g/L 120-160 или 130-150", "unknown"),
+        ("138", "120-160", "HGB 138 g/L\nИной 150 g/L 120-160", "unknown"),
+        ("138", "120-160", "HGB 138 g/L 120-160 Критично", "unknown"),
+    ],
+)
+def test_status_is_compared_only_with_a_confirmed_closed_interval(monkeypatch, value, interval, source, expected):
+    finding = {"parameter": "HGB", "value": value, "unit": "g/L", "reference_range": interval, "status": "unknown"}
+    reply(monkeypatch, json.dumps({**VALID, "findings": [finding]}))
+    result = extractor.extract_structured(source)
+    assert result["findings"][0]["status"] == expected
+    assert result["findings"][0]["value"] == value
+    assert result["findings"][0]["reference_range"] == interval
+
+
+def test_confirmed_critical_flag_is_not_overridden_by_range(monkeypatch):
+    finding = {"parameter": "HGB", "value": "138", "unit": "g/L", "reference_range": "120-160", "status": "critical"}
+    reply(monkeypatch, json.dumps({**VALID, "findings": [finding]}))
+    result = extractor.extract_structured("HGB 138 g/L 120-160 критично")
+    assert result["findings"][0]["status"] == "critical"

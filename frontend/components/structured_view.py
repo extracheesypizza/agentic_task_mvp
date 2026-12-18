@@ -20,6 +20,13 @@ STATUS_ICONS = {
     "unreadable": "❓",
 }
 
+STATUS_LABELS = {
+    "normal": "В норме",
+    "below_normal": "Ниже нормы",
+    "above_normal": "Выше нормы",
+    "critical": "Критическая отметка",
+}
+
 DOC_TYPE_LABELS = {
     "lab_result": "Результаты анализов",
     "prescription": "Рецепт",
@@ -65,7 +72,9 @@ def _render_findings(findings: list[dict]) -> None:
 
         value_str = f"{value} {unit}".strip() if value not in (None, "") else "—"
 
-        st.text(f"{icon} {name} — {value_str}")
+        label = STATUS_LABELS.get(status)
+        status_text = f" · {label}" if label else ""
+        st.text(f"{icon} {name} — {value_str}{status_text}")
         if ref:
             st.text(f"Референсные значения: {ref}")
 

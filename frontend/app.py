@@ -159,7 +159,7 @@ if data is not None:
     else:
         render_explanation(data["explanation"])
 
-    with st.expander("📋 Структурированные данные"):
+    with st.expander("📋 Структурированные данные", expanded=True):
         render_structured(data["structured"])
 
     render_reference_materials(data.get("retrieved_materials"))

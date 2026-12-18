@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+from decimal import Decimal
 
 from openai import APITimeoutError, OpenAIError
 
@@ -115,6 +116,50 @@ def check_fields(candidate: Extraction, raw_text: str) -> dict:
     return Extraction.model_validate(result).model_dump()
 
 
+# Deliberately support only finite decimals and closed intervals. Thresholds,
+# scientific notation, and rows with several possible intervals are ambiguous.
+DECIMAL_VALUE = r"[+−-]?[0-9]+(?:[.,][0-9]+)?"
+CLOSED_INTERVAL = rf"({DECIMAL_VALUE})[ \t]*[-–—−][ \t]*({DECIMAL_VALUE})"
+FIELD_SEPARATOR = r"[ \t|]+"
+
+
+def _decimal(value: str) -> Decimal:
+    return Decimal(value.replace(",", ".").replace("−", "-"))
+
+
+def _status_from_printed_range(row: dict, lines: list[str]) -> str:
+    """Compare only when the OCR row confirms the same result, unit and limits."""
+    value_text = str(row["value"]).strip()
+    bounds = re.fullmatch(CLOSED_INTERVAL, (row["reference_range"] or "").strip())
+    if not bounds or not re.fullmatch(DECIMAL_VALUE, value_text):
+        return "unknown"
+
+    value = _decimal(value_text)
+    lower, upper = map(_decimal, bounds.groups())
+    if lower > upper:
+        return "unknown"
+
+    label = re.escape(row["parameter"].strip())
+    unit = (row["unit"] or "").strip()
+    unit_part = ""
+    if unit:
+        gap = r"[ \t|]*" if unit[0].isalpha() or unit[0] == "%" else FIELD_SEPARATOR
+        unit_part = gap + re.escape(unit)
+
+    printed_row = re.compile(
+        rf"(?i:{label})[ \t:|]+({DECIMAL_VALUE}){unit_part}{FIELD_SEPARATOR}{CLOSED_INTERVAL}"
+    )
+    for line in lines:
+        match = printed_row.fullmatch(line)
+        if match and tuple(map(_decimal, match.groups())) == (value, lower, upper):
+            if value < lower:
+                return "below_normal"
+            if value > upper:
+                return "above_normal"
+            return "normal"
+    return "unknown"
+
+
 def extract_structured(raw_text: str, max_retries: int = 2) -> dict:
     """
     Convert raw OCR text into a structured dict.
@@ -127,7 +172,13 @@ def extract_structured(raw_text: str, max_retries: int = 2) -> dict:
     for attempt in range(max_retries):
         try:
             prompt = EXTRACTION_PROMPT + ("\nВерни только корректный JSON." if attempt else "")
-            return check_fields(extract_candidate(raw_text, prompt), raw_text)
+            result = check_fields(extract_candidate(raw_text, prompt), raw_text)
+            lines = [line.strip(" |\t") for line in raw_text.splitlines()]
+            for row in result["findings"]:
+                # Preserve a confirmed flag printed on the report.
+                if row["status"] in (None, "unknown"):
+                    row["status"] = _status_from_printed_range(row, lines)
+            return result
         except APITimeoutError:
             # Inference may still be running after the request times out.
             raise
