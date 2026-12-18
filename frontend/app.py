@@ -46,12 +46,35 @@ st.divider()
 def clear_document():
     st.session_state.pop("analysis_upload_identity", None)
     st.session_state.pop("analysis_result", None)
+    st.session_state.pop("demo_selected", None)
     # A new uploader key also clears the file selected in the browser.
     st.session_state["upload_version"] = st.session_state.get("upload_version", 0) + 1
 
 
 class DemoUpload(BytesIO):
     type = "image/png"
+
+
+def select_demo_document():
+    clear_document()
+    st.session_state["demo_selected"] = True
+
+
+def render_demo_upload():
+    try:
+        sample = Path(__file__).with_name("assets").joinpath("demo.png").read_bytes()
+    except OSError:
+        st.session_state.pop("demo_selected", None)
+        st.error("Демо-бланк недоступен. Можно загрузить изображение вручную.")
+        return None
+
+    encoded = b64encode(sample).decode("ascii")
+    st.subheader("Демо-бланк")
+    st.html(
+        f'<img src="data:image/png;base64,{encoded}" width="100%" '
+        'style="max-width: 640px" alt="Вымышленный бланк с показателями HGB и TSH">'
+    )
+    return DemoUpload(sample)
 
 
 def run_analysis(upload, mode, *, demo=False):
@@ -91,8 +114,13 @@ def run_analysis(upload, mode, *, demo=False):
 
 
 # ── Upload section ────────────────────────────────────────────────────
-uploaded_file = render_upload()
-upload_identity = hashlib.sha256(uploaded_file.getvalue()).hexdigest() if uploaded_file is not None else None
+demo_upload = render_demo_upload() if st.session_state.get("demo_selected") else None
+uploaded_file = demo_upload if demo_upload is not None else render_upload()
+upload_identity = None
+if uploaded_file is not None:
+    source = "demo" if demo_upload is not None else "upload"
+    upload_identity = (source, hashlib.sha256(uploaded_file.getvalue()).hexdigest())
+
 if st.session_state.get("analysis_upload_identity") != upload_identity:
     st.session_state["analysis_upload_identity"] = upload_identity
     st.session_state["analysis_result"] = None
@@ -107,31 +135,17 @@ if uploaded_file is not None:
         horizontal=True,
     )
     if st.button("🔍 Анализировать", type="primary", width="stretch"):
-        run_analysis(uploaded_file, mode)
+        run_analysis(uploaded_file, mode, demo=demo_upload is not None)
     st.button("Очистить файл и результат", on_click=clear_document)
 
-demo_clicked = st.button(
-    "Проверить на демо-бланке",
-    type="primary" if uploaded_file is None else "secondary",
-    width="stretch",
-    help="Быстрая справка на вымышленном бланке с HGB и TSH.",
-)
-demo_result_visible = (st.session_state.get("analysis_result") or {}).get("source") == "demo"
-if demo_clicked or demo_result_visible:
-    try:
-        sample = Path(__file__).with_name("assets").joinpath("demo.png").read_bytes()
-    except OSError:
-        st.session_state["analysis_result"] = None
-        st.error("Демо-бланк недоступен. Можно загрузить изображение вручную.")
-    else:
-        encoded = b64encode(sample).decode("ascii")
-        st.subheader("Демо-бланк")
-        st.html(
-            f'<img src="data:image/png;base64,{encoded}" width="100%" '
-            'style="max-width: 640px" alt="Вымышленный бланк с показателями HGB и TSH">'
-        )
-        if demo_clicked:
-            run_analysis(DemoUpload(sample), "reference", demo=True)
+if demo_upload is None:
+    st.button(
+        "Загрузить демо-бланк",
+        type="primary" if uploaded_file is None else "secondary",
+        width="stretch",
+        help="Подставить вымышленный PNG с HGB и TSH.",
+        on_click=select_demo_document,
+    )
 
 # ── Results ─────────────────────────────────────────────────────────
 data = st.session_state.get("analysis_result")
@@ -139,8 +153,6 @@ if data is not None:
     st.divider()
     if data.get("source") == "demo":
         st.caption("Результат для вымышленного демо-бланка с HGB и TSH.")
-        if uploaded_file is None:
-            st.button("Очистить результат", on_click=clear_document)
     if data.get("mode") == "reference":
         st.subheader("Справка из глоссария")
         st.text(data["explanation"])

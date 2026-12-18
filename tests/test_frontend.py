@@ -324,7 +324,7 @@ def test_demo_fast_mode_sends_reference_and_labels_the_result(monkeypatch):
     assert post.call_args.kwargs["params"] is None
 
 
-def test_demo_button_uses_bundled_png_without_a_file_upload(monkeypatch):
+def test_demo_load_shows_png_and_waits_for_selected_analysis_mode(monkeypatch):
     from base64 import b64encode
     from unittest.mock import Mock
 
@@ -332,39 +332,45 @@ def test_demo_button_uses_bundled_png_without_a_file_upload(monkeypatch):
     import streamlit as st
     import components.upload_card as upload_card
 
-    events = []
+    previews = []
     expected = (FRONTEND / "assets" / "demo.png").read_bytes()
     expected_image = b64encode(expected).decode("ascii")
 
     def render_html(body):
         if "data:image/png" in body:
             assert f"data:image/png;base64,{expected_image}" in body
-            events.append("preview")
+            previews.append(body)
 
-    def post_result(*args, **kwargs):
-        events.append("analyze")
-        return FakeResponse()
-
-    post = Mock(side_effect=post_result)
+    post = Mock(return_value=FakeResponse())
+    monkeypatch.setenv("FAST_ANALYSIS_DEFAULT", "true")
     monkeypatch.setattr(st, "html", render_html)
     monkeypatch.setattr(upload_card, "render_upload", lambda: None)
     monkeypatch.setattr(requests.Session, "post", post)
     app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
-    assert not events
-    next(button for button in app.button if button.label == "Проверить на демо-бланке").click().run()
+    assert not previews
+    next(button for button in app.button if button.label == "Загрузить демо-бланк").click().run()
 
     assert not app.exception
-    assert events == ["preview", "analyze"]
+    assert len(previews) == 1
+    assert app.radio[0].value == "reference"
+    post.assert_not_called()
+    app.button[0].click().run()
+
     post.assert_called_once()
     assert post.call_args.kwargs["files"]["file"] == ("document.png", expected, "image/png")
     assert post.call_args.kwargs["params"] == {"mode": "reference"}
     assert "Справка из глоссария" in [element.value for element in app.subheader]
     assert app.session_state["analysis_result"]["source"] == "demo"
 
-    app.run()
-    assert "Справка из глоссария" in [element.value for element in app.subheader]
-    assert events == ["preview", "analyze", "preview"]
+    app.radio[0].set_value("explanation").run()
     assert post.call_count == 1
-    next(button for button in app.button if button.label == "Очистить результат").click().run()
-    assert "Справка из глоссария" not in [element.value for element in app.subheader]
+    app.button[0].click().run()
+    assert post.call_count == 2
+    assert post.call_args.kwargs["params"] is None
+    assert post.call_args.kwargs["files"]["file"] == ("document.png", expected, "image/png")
+    assert "Объяснение простыми словами" in [element.value.removeprefix("📝 ") for element in app.subheader]
+
+    next(button for button in app.button if button.label == "Очистить файл и результат").click().run()
     assert "Демо-бланк" not in [element.value for element in app.subheader]
+    assert not app.radio
+    assert post.call_count == 2
