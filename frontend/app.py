@@ -5,6 +5,7 @@ Run: streamlit run frontend/app.py --server.port 8501
 
 import hashlib
 import os
+from base64 import b64encode
 from io import BytesIO
 from pathlib import Path
 
@@ -109,19 +110,28 @@ if uploaded_file is not None:
         run_analysis(uploaded_file, mode)
     st.button("Очистить файл и результат", on_click=clear_document)
 
-if st.button(
+demo_clicked = st.button(
     "Проверить на демо-бланке",
     type="primary" if uploaded_file is None else "secondary",
     width="stretch",
     help="Быстрая справка на вымышленном бланке с HGB и TSH.",
-):
+)
+demo_result_visible = (st.session_state.get("analysis_result") or {}).get("source") == "demo"
+if demo_clicked or demo_result_visible:
     try:
         sample = Path(__file__).with_name("assets").joinpath("demo.png").read_bytes()
     except OSError:
         st.session_state["analysis_result"] = None
         st.error("Демо-бланк недоступен. Можно загрузить изображение вручную.")
     else:
-        run_analysis(DemoUpload(sample), "reference", demo=True)
+        encoded = b64encode(sample).decode("ascii")
+        st.subheader("Демо-бланк")
+        st.html(
+            f'<img src="data:image/png;base64,{encoded}" width="100%" '
+            'style="max-width: 640px" alt="Вымышленный бланк с показателями HGB и TSH">'
+        )
+        if demo_clicked:
+            run_analysis(DemoUpload(sample), "reference", demo=True)
 
 # ── Results ─────────────────────────────────────────────────────────
 data = st.session_state.get("analysis_result")

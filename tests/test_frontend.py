@@ -325,20 +325,37 @@ def test_demo_fast_mode_sends_reference_and_labels_the_result(monkeypatch):
 
 
 def test_demo_button_uses_bundled_png_without_a_file_upload(monkeypatch):
+    from base64 import b64encode
     from unittest.mock import Mock
 
     import requests
+    import streamlit as st
     import components.upload_card as upload_card
 
-    post = Mock(return_value=FakeResponse())
+    events = []
+    expected = (FRONTEND / "assets" / "demo.png").read_bytes()
+    expected_image = b64encode(expected).decode("ascii")
+
+    def render_html(body):
+        if "data:image/png" in body:
+            assert f"data:image/png;base64,{expected_image}" in body
+            events.append("preview")
+
+    def post_result(*args, **kwargs):
+        events.append("analyze")
+        return FakeResponse()
+
+    post = Mock(side_effect=post_result)
+    monkeypatch.setattr(st, "html", render_html)
     monkeypatch.setattr(upload_card, "render_upload", lambda: None)
     monkeypatch.setattr(requests.Session, "post", post)
     app = AppTest.from_file(str(FRONTEND / "app.py"), default_timeout=10).run()
+    assert not events
     next(button for button in app.button if button.label == "Проверить на демо-бланке").click().run()
 
     assert not app.exception
+    assert events == ["preview", "analyze"]
     post.assert_called_once()
-    expected = (FRONTEND / "assets" / "demo.png").read_bytes()
     assert post.call_args.kwargs["files"]["file"] == ("document.png", expected, "image/png")
     assert post.call_args.kwargs["params"] == {"mode": "reference"}
     assert "Справка из глоссария" in [element.value for element in app.subheader]
@@ -346,6 +363,8 @@ def test_demo_button_uses_bundled_png_without_a_file_upload(monkeypatch):
 
     app.run()
     assert "Справка из глоссария" in [element.value for element in app.subheader]
+    assert events == ["preview", "analyze", "preview"]
     assert post.call_count == 1
     next(button for button in app.button if button.label == "Очистить результат").click().run()
     assert "Справка из глоссария" not in [element.value for element in app.subheader]
+    assert "Демо-бланк" not in [element.value for element in app.subheader]
